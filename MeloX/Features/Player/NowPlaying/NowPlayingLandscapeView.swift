@@ -173,7 +173,8 @@ struct NowPlayingLandscapeView: View {
             NowPlayingQueuePage(
                 song: song,
                 presentation: .landscape,
-                artworkNamespace: artworkNamespace
+                artworkNamespace: artworkNamespace,
+                isActive: page == .queue
             )
             .nowPlayingQueuePagePresentation(
                 visualState:

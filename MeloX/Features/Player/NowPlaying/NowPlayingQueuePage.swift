@@ -6,6 +6,7 @@ struct NowPlayingQueuePage: View {
     let song: Song
     let presentation: NowPlayingLyricsPresentation
     let artworkNamespace: Namespace.ID
+    let isActive: Bool
     let usesArtworkTransition: Bool
     let showsSongHeader: Bool
     let onSongHeaderHiddenChange: (Bool) -> Void
@@ -17,10 +18,13 @@ struct NowPlayingQueuePage: View {
     @State private var isSongHeaderHidden = false
     @State private var isSongHeaderAtRest = true
 
+    private let continueHeaderID = "queue-continue-playing-header"
+
     init(
         song: Song,
         presentation: NowPlayingLyricsPresentation,
         artworkNamespace: Namespace.ID,
+        isActive: Bool = true,
         usesArtworkTransition: Bool = true,
         showsSongHeader: Bool = true,
         onSongHeaderHiddenChange:
@@ -31,6 +35,7 @@ struct NowPlayingQueuePage: View {
         self.song = song
         self.presentation = presentation
         self.artworkNamespace = artworkNamespace
+        self.isActive = isActive
         self.usesArtworkTransition = usesArtworkTransition
         self.showsSongHeader = showsSongHeader
         self.onSongHeaderHiddenChange = onSongHeaderHiddenChange
@@ -38,113 +43,11 @@ struct NowPlayingQueuePage: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            List {
-                // Reserve the header space once. Pinning the overlay must not
-                // resize the List or change its content at the scroll threshold.
-                Color.clear
-                    .frame(height: reservedSongHeaderHeight + 60)
-                    .listRowInsets(.init())
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .accessibilityHidden(true)
-
-                Section {
-                    Text("ui.player.continue_playing")
-                        .font(.title2.bold())
-                        .padding(.top, 14)
-                        .padding(.bottom, 10)
-                        .listRowInsets(.init())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-
-                    if upcomingEntries.isEmpty {
-                        ContentUnavailableView(
-                            "ui.player.no_up_next",
-                            systemImage: "list.bullet"
-                        )
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .listRowInsets(
-                            .init(
-                                top: 24,
-                                leading: 0,
-                                bottom: 24,
-                                trailing: 0
-                            )
-                        )
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(upcomingEntries) { entry in
-                            NowPlayingQueueRow(entry: entry)
-                        }
-                        .onMove(perform: moveQueueItems)
-                    }
-                    if player.isPrivateRoaming {
-                        if let roamingError {
-                            Button { Task { await loadMoreRadio() } } label: {
-                                Label(roamingError, systemImage: "arrow.clockwise")
-                            }
-                        } else {
-                            ProgressView().task(id: player.queue.last?.id) { await loadMoreRadio() }
-                        }
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .listSectionSpacing(0)
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.visible)
-            .contentMargins(.top, 0, for: .scrollContent)
-            // The mask also clips the system indicator. Start its track at
-            // the visible queue edge without changing the content offset.
-            .contentMargins(.top, visibleQueueTopInset, for: .scrollIndicators)
-            .environment(\.defaultMinListRowHeight, 1)
-            .environment(\.defaultMinListHeaderHeight, 0)
-            .environment(\.editMode, .constant(.active))
-            .mask {
-                Rectangle()
-                    .padding(.top, visibleQueueTopInset)
-            }
-            .overlay(alignment: .top) {
-                // A single set of controls moves continuously, then stays at
-                // the top without swapping between two header containers.
-                NowPlayingQueueModeControls()
-                    .padding(.vertical, 8)
-                    .frame(height: 60)
-                    .offset(y: modeControlsOffset)
-            }
-            .overlay(alignment: .top) {
-                if presentation == .portrait && showsSongHeader {
-                    NowPlayingSongHeader(
-                        song: song,
-                        artworkNamespace: artworkNamespace,
-                        usesReferenceLayout: true,
-                        usesArtworkTransition: usesArtworkTransition && isSongHeaderAtRest
-                    )
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.size.height
-                    } action: { newHeight in
-                        if newHeight > 0 {
-                            songHeaderHeight = newHeight
-                        }
-                    }
-                    .offset(y: -scrollOffset)
-                    .clipped()
-                }
-            }
-            .padding(.bottom, bottomContentInset)
-            .onScrollGeometryChange(
-                for: CGFloat.self,
-                of: { geometry in
-                    min(
-                        max(geometry.contentOffset.y + geometry.contentInsets.top, 0),
-                        reservedSongHeaderHeight
-                    )
-                }
-            ) { _, offset in
-                updateSongHeaderState(for: offset)
+        Group {
+            if presentation == .portrait {
+                portraitBody
+            } else {
+                standardBody
             }
         }
         .onAppear {
@@ -158,12 +61,233 @@ struct NowPlayingQueuePage: View {
         }
     }
 
+    private var standardBody: some View {
+        VStack(spacing: 0) {
+            NowPlayingQueueModeControls()
+                .padding(.vertical, 8)
+                .frame(height: 60)
+
+            ScrollViewReader { proxy in
+                List {
+                    historySection
+                    continueSection
+                }
+                .listStyle(.plain)
+                .listSectionSpacing(0)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.visible)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .environment(\.defaultMinListRowHeight, 1)
+                .environment(\.defaultMinListHeaderHeight, 0)
+                .environment(\.editMode, .constant(.active))
+                .task(id: scrollToContinueID) {
+                    guard isActive, !historyEntries.isEmpty else { return }
+                    await Task.yield()
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        proxy.scrollTo(continueHeaderID, anchor: .top)
+                    }
+                }
+            }
+            .padding(.bottom, bottomContentInset)
+        }
+    }
+
+    private var portraitBody: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                List {
+                    historySection
+                    continueSection
+                }
+                .coordinateSpace(name: "portraitQueueList")
+                .listStyle(.plain)
+                .listSectionSpacing(0)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.visible)
+                .contentMargins(.top, reservedSongHeaderHeight + 60, for: .scrollContent)
+                // The mask also clips the system indicator. Start its track at
+                // the visible queue edge without changing the content offset.
+                .contentMargins(.top, visibleQueueTopInset, for: .scrollIndicators)
+                .environment(\.defaultMinListRowHeight, 1)
+                .environment(\.defaultMinListHeaderHeight, 0)
+                .environment(\.editMode, .constant(.active))
+                .mask {
+                    Rectangle()
+                        .padding(.top, visibleQueueTopInset)
+                }
+                .overlay(alignment: .top) {
+                    NowPlayingQueueModeControls()
+                        .padding(.vertical, 8)
+                        .frame(height: 60)
+                        .offset(y: modeControlsOffset)
+                }
+                .overlay(alignment: .top) {
+                    if showsSongHeader {
+                        NowPlayingSongHeader(
+                            song: song,
+                            artworkNamespace: artworkNamespace,
+                            usesReferenceLayout: true,
+                            usesArtworkTransition: usesArtworkTransition && isSongHeaderAtRest
+                        )
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { newHeight in
+                            if newHeight > 0 {
+                                songHeaderHeight = newHeight
+                            }
+                        }
+                        .offset(y: -scrollOffset)
+                        .clipped()
+                    }
+                }
+                .task(id: scrollToContinueID) {
+                    guard isActive, !historyEntries.isEmpty else { return }
+                    await Task.yield()
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        proxy.scrollTo(continueHeaderID, anchor: .top)
+                    }
+                }
+            }
+            .padding(.bottom, bottomContentInset)
+        }
+    }
+
+    @ViewBuilder
+    private var historySection: some View {
+        if !historyEntries.isEmpty {
+            Section {
+                HStack {
+                    Text("ui.common.history")
+                        .font(.headline.bold())
+                        .foregroundStyle(.white.opacity(0.82))
+                    Spacer()
+                    Button("ui.common.clear") {
+                        withAnimation(.smooth(duration: 0.25)) {
+                            player.clearPlaybackHistory()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.pink)
+                    .disabled(player.isListenTogetherSessionActive)
+                }
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+                .listRowInsets(.init())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+
+                ForEach(historyEntries) { entry in
+                    NowPlayingQueueRow(entry: entry, isHistory: true)
+                        .moveDisabled(true)
+                        .deleteDisabled(true)
+                }
+            }
+        }
+    }
+
+    private var continueSection: some View {
+        Section {
+            continueHeader
+                .id(continueHeaderID)
+
+            if upcomingEntries.isEmpty {
+                ContentUnavailableView(
+                    "ui.player.no_up_next",
+                    systemImage: "list.bullet"
+                )
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .listRowInsets(
+                    .init(
+                        top: 24,
+                        leading: 0,
+                        bottom: 24,
+                        trailing: 0
+                    )
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else {
+                ForEach(upcomingEntries) { entry in
+                    NowPlayingQueueRow(entry: entry)
+                }
+                .onMove(perform: moveQueueItems)
+            }
+            if player.isPrivateRoaming {
+                if let roamingError {
+                    Button { Task { await loadMoreRadio() } } label: {
+                        Label(roamingError, systemImage: "arrow.clockwise")
+                    }
+                } else {
+                    ProgressView().task(id: player.queue.last?.id) { await loadMoreRadio() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var continueHeader: some View {
+        let header = Text("ui.player.continue_playing")
+            .font(.title2.bold())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .listRowInsets(.init())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+
+        if presentation == .portrait {
+            header
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .named("portraitQueueList")).minY
+                } action: { minY in
+                    let offset = min(
+                        max((reservedSongHeaderHeight + 60) - minY, 0),
+                        reservedSongHeaderHeight
+                    )
+                    updateSongHeaderState(for: offset)
+                }
+        } else {
+            header
+        }
+    }
+
     private func loadMoreRadio() async {
         do {
             try await player.loadRoamingPage()
             roamingError = nil
         } catch is CancellationError {
         } catch { roamingError = error.localizedDescription }
+    }
+
+    private var scrollToContinueID: String {
+        "\(presentation)-\(isActive)-\(song.id)-\(player.currentIndex)-\(historyEntries.isEmpty)"
+    }
+
+    private var historyEntries: [UpcomingQueueEntry] {
+        var occurrences: [Int: Int] = [:]
+        return player.playedQueueIndices.compactMap { index in
+            guard player.queue.indices.contains(index) else {
+                return nil
+            }
+            let song = player.queue[index]
+            let occurrence = occurrences[song.id, default: 0]
+            occurrences[song.id] = occurrence + 1
+            return UpcomingQueueEntry(
+                id: UpcomingQueueEntry.ID(
+                    section: .history,
+                    songID: song.id,
+                    occurrence: occurrence
+                ),
+                queueIndex: index,
+                song: song
+            )
+        }
     }
 
     private var upcomingEntries: [UpcomingQueueEntry] {
@@ -177,6 +301,7 @@ struct NowPlayingQueuePage: View {
             occurrences[song.id] = occurrence + 1
             return UpcomingQueueEntry(
                 id: UpcomingQueueEntry.ID(
+                    section: .upcoming,
                     songID: song.id,
                     occurrence: occurrence
                 ),
@@ -241,142 +366,225 @@ struct NowPlayingQueuePage: View {
 }
 
 private struct NowPlayingQueueModeControls: View {
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(PlayerStore.self) private var player
+    @Environment(LibraryStore.self) private var library
+
+    @State private var tapCounts: [String: Int] = [:]
+
+    private var isInfiniteQueueAvailable: Bool {
+        !player.isListenTogetherSessionActive
+            && !player.isPrivateRoaming
+            && player.repeatMode == .off
+    }
+
+    private var isInfiniteQueueEffective: Bool {
+        isInfiniteQueueAvailable && player.isAutoplayEnabled
+    }
+
+    private var showsRerollButton: Bool {
+        (player.isHeartModeActive || player.isShuffled)
+            && !player.isListenTogetherSessionActive
+    }
 
     var body: some View {
-        HStack(spacing: 14) {
-            modeButton(
-                systemImage: "shuffle",
-                isSelected: player.isShuffled,
-                isEnabled: true,
-                accessibilityLabel:
-                    player.isShuffled
-                        ? L10n.string("ui.player.shuffle_off")
-                        : L10n.string("ui.player.shuffle_on"),
-                action: toggleShuffle
-            )
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                NowPlayingPlaybackModeMenu(style: .labeledPill)
 
-            modeButton(
-                systemImage: player.repeatMode.systemImage,
-                isSelected: player.repeatMode != .off,
-                isEnabled: true,
-                accessibilityLabel:
-                    player.repeatMode.accessibilityTitle,
-                action: cycleRepeatMode
-            )
+                if showsRerollButton {
+                    rerollButton
+                        .transition(.scale.combined(with: .opacity))
+                }
 
-            modeButton(
-                systemImage: "infinity",
-                isSelected: player.isAutoplayEnabled,
-                isEnabled: !player.isListenTogetherSessionActive,
-                accessibilityLabel:
-                    player.isAutoplayEnabled
-                        ? L10n.string("ui.player.autoplay_off")
-                        : L10n.string("ui.player.autoplay_on"),
-                action: toggleAutoplay
-            )
+                Spacer(minLength: 8)
 
-            modeButton(
-                systemImage: "circle.circle.fill",
-                isSelected: player.isAutoMixEnabled,
-                isEnabled: !player.isListenTogetherSessionActive,
-                accessibilityLabel:
-                    player.isAutoMixEnabled
-                        ? L10n.string("ui.player.automix_off")
-                        : L10n.string("ui.player.automix_on"),
-                action: toggleAutoMix
+                queueToggleButton(
+                    id: "autoplay",
+                    systemImage: "infinity",
+                    isSelected: isInfiniteQueueEffective,
+                    isEnabled: isInfiniteQueueAvailable,
+                    accessibilityLabel:
+                        player.isAutoplayEnabled
+                            ? L10n.string("ui.player.autoplay_off")
+                            : L10n.string("ui.player.autoplay_on"),
+                    identifier: "queue-mode-autoplay",
+                    action: toggleAutoplay
+                )
+
+                queueToggleButton(
+                    id: "automix",
+                    systemImage: "circle.circle.fill",
+                    isSelected: player.isAutoMixEnabled,
+                    isEnabled: !player.isListenTogetherSessionActive,
+                    accessibilityLabel:
+                        player.isAutoMixEnabled
+                            ? L10n.string("ui.player.automix_off")
+                            : L10n.string("ui.player.automix_on"),
+                    identifier: "queue-mode-automix",
+                    action: toggleAutoMix
+                )
+            }
+            .frame(height: 44)
+            .animation(
+                accessibilityReduceMotion ? nil : .snappy(duration: 0.25),
+                value: showsRerollButton
             )
         }
     }
 
-    private func modeButton(
+    private var rerollButton: some View {
+        let isBusy = player.isStartingHeartMode || player.isReshuffling
+
+        return Button {
+            tapCounts["reroll", default: 0] += 1
+            NowPlayingHeartModeActions.reroll(
+                player: player,
+                library: library
+            )
+        } label: {
+            Group {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .symbolEffect(
+                            .rotate,
+                            value: accessibilityReduceMotion ? 0 : tapCounts["reroll", default: 0]
+                        )
+                }
+            }
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.glass(.clear))
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
+        .disabled(isBusy)
+        .accessibilityLabel("ui.player.reroll_queue")
+        .accessibilityIdentifier("queue-mode-reroll")
+    }
+
+    @ViewBuilder
+    private func queueToggleButton(
+        id: String,
         systemImage: String,
         isSelected: Bool,
         isEnabled: Bool,
         accessibilityLabel: String,
+        identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let button = Button {
+            tapCounts[id, default: 0] += 1
+            action()
+        } label: {
             Image(systemName: systemImage)
-                .contentTransition(
-                    .symbolEffect(.replace.downUp.wholeSymbol)
+                .font(.system(size: 16, weight: .semibold))
+                .symbolEffect(
+                    .bounce,
+                    value: accessibilityReduceMotion ? 0 : tapCounts[id, default: 0]
                 )
-                .font(.title3.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
                 .foregroundStyle(
                     isSelected
-                        ? .black.opacity(0.62)
-                        : .white.opacity(0.86)
+                        ? .black.opacity(0.78)
+                        : .white.opacity(isEnabled ? 0.86 : 0.38)
                 )
-                .background(
-                    .white.opacity(isSelected ? 0.7 : 0.12),
-                    in: .rect(cornerRadius: 22)
-                )
-                .contentShape(.rect(cornerRadius: 22))
+                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.plain)
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
         .disabled(!isEnabled)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
         .accessibilityHint(
-            isEnabled
-                ? ""
-                : L10n.string("ui.listen_together.playback_mode_managed")
+            player.isListenTogetherSessionActive
+                ? L10n.string("ui.listen_together.playback_mode_managed")
+                : ""
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
 
-    private func toggleShuffle() {
-        withAnimation(.smooth(duration: 0.34)) {
-            player.toggleShuffle()
-        }
-    }
-
-    private func cycleRepeatMode() {
-        withAnimation(.smooth(duration: 0.34)) {
-            player.cycleRepeatMode()
+        if isSelected {
+            button
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+        } else {
+            button
+                .buttonStyle(.glass(.clear))
         }
     }
 
     private func toggleAutoplay() {
-        withAnimation(.smooth(duration: 0.34)) {
+        withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.34)) {
             player.toggleAutoplay()
         }
+        player.presentModeToast(
+            systemImage: "infinity",
+            title: player.isAutoplayEnabled
+                ? L10n.string("ui.player.toast.autoplay_on")
+                : L10n.string("ui.player.toast.autoplay_off")
+        )
     }
 
     private func toggleAutoMix() {
-        withAnimation(.smooth(duration: 0.34)) {
+        withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.34)) {
             player.toggleAutoMix()
         }
+        player.presentModeToast(
+            systemImage: "circle.circle.fill",
+            title: player.isAutoMixEnabled
+                ? L10n.string("ui.player.toast.automix_on")
+                : L10n.string("ui.player.toast.automix_off")
+        )
     }
 }
 
 private struct NowPlayingQueueRow: View {
     @Environment(PlayerStore.self) private var player
+    @Environment(LibraryStore.self) private var library
 
     let entry: UpcomingQueueEntry
+    var isHistory = false
 
     var body: some View {
-        Button(action: play) {
+        let heartModeOrigin = player.heartModeTrackOrigin(
+            for: entry.song,
+            isInLikedLibrary: library.contains(song: entry.song)
+        )
+
+        return Button(action: play) {
             HStack(spacing: 12) {
                 ArtworkImage(
                     url: entry.song.album?.artworkURL,
                     cornerRadius: 6
                 )
                 .frame(width: 48, height: 48)
+                .opacity(isHistory ? 0.82 : 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     entry.song.markedTitle
                         .font(.body)
+                        .foregroundStyle(isHistory ? .white.opacity(0.82) : .white)
                         .lineLimit(1)
 
                     Text(entry.song.artistText)
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundStyle(.white.opacity(isHistory ? 0.48 : 0.58))
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 4)
+
+                if let heartModeOrigin {
+                    HeartModeTrackOriginBadge(
+                        origin: heartModeOrigin,
+                        isOnDarkSurface: true
+                    )
+                    .padding(.trailing, isHistory ? 4 : 12)
+                }
             }
             .contentShape(.rect)
         }
@@ -400,8 +608,14 @@ private struct NowPlayingQueueRow: View {
     }
 }
 
+private enum QueueEntrySection: Hashable {
+    case history
+    case upcoming
+}
+
 private struct UpcomingQueueEntry: Identifiable {
     struct ID: Hashable {
+        let section: QueueEntrySection
         let songID: Int
         let occurrence: Int
     }

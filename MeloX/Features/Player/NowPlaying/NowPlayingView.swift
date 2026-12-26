@@ -136,7 +136,28 @@ struct NowPlayingView: View {
                         .safeAreaPadding(.top, 58)
                         .accessibilityLabel("ui.text_pv.landscape_recommended")
                 }
+
+                if let toast = player.modeFeedbackToast {
+                    NowPlayingModeToastView(toast: toast)
+                        .transition(
+                            accessibilityReduceMotion
+                                ? .opacity
+                                : .move(edge: .top)
+                                    .combined(with: .opacity)
+                                    .combined(with: .scale(scale: 0.92))
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .safeAreaPadding(.top, usesExpandedLayout ? 14 : 44)
+                        .allowsHitTesting(false)
+                        .zIndex(50)
+                }
             }
+            .animation(
+                accessibilityReduceMotion
+                    ? .easeInOut(duration: 0.18)
+                    : .spring(response: 0.34, dampingFraction: 0.82),
+                value: player.modeFeedbackToast?.id
+            )
         }
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
@@ -273,6 +294,21 @@ struct NowPlayingView: View {
         }
         .onAppear {
             resetPodcastPageIfNeeded()
+        }
+        .onDisappear {
+            player.dismissModeToast()
+        }
+        .task(id: player.modeFeedbackToast?.id) {
+            guard let toast = player.modeFeedbackToast else { return }
+            let duration: Duration = toast.tone == .warning
+                ? .milliseconds(2600)
+                : .milliseconds(1800)
+            do {
+                try await Task.sleep(for: duration)
+            } catch {
+                return
+            }
+            player.dismissModeToast(id: toast.id)
         }
         .onChange(of: player.currentSong?.id) {
             resetPodcastPageIfNeeded()
@@ -647,6 +683,7 @@ struct NowPlayingView: View {
             song: song,
             presentation: .portrait,
             artworkNamespace: pageArtworkNamespace,
+            isActive: page == .queue,
             usesArtworkTransition: false,
             showsSongHeader: false,
             onSongHeaderHiddenChange: {

@@ -5,6 +5,16 @@ extension NeteaseAPI {
         seedSongID: Int,
         playlistID: Int
     ) async throws -> [Song] {
+        try await intelligenceModePlaylist(
+            seedSongID: seedSongID,
+            playlistID: playlistID
+        ).songs
+    }
+
+    func intelligenceModePlaylist(
+        seedSongID: Int,
+        playlistID: Int
+    ) async throws -> IntelligenceModePlaylist {
         // Mirrors @neteaseapireborn/api/module/playmode_intelligence_list.js.
         let response: IntelligenceModeResponse = try await client.eapi(
             "/api/playmode/intelligence/list",
@@ -22,9 +32,14 @@ extension NeteaseAPI {
             message: response.message
         )
 
-        let songIDs = response.data
-            .map(\.id)
-            .filter { $0 > 0 }
+        var songIDs: [Int] = []
+        var originsBySongID: [Int: HeartModeTrackOrigin] = [:]
+        for item in response.data where item.id > 0 {
+            songIDs.append(item.id)
+            if let recommended = item.recommended {
+                originsBySongID[item.id] = recommended ? .recommended : .liked
+            }
+        }
         guard !songIDs.isEmpty else {
             throw IntelligenceModeError.emptyRecommendations
         }
@@ -38,7 +53,10 @@ extension NeteaseAPI {
         guard !orderedSongs.isEmpty else {
             throw IntelligenceModeError.emptyRecommendations
         }
-        return orderedSongs
+        return IntelligenceModePlaylist(
+            songs: orderedSongs,
+            originsBySongID: originsBySongID
+        )
     }
 }
 

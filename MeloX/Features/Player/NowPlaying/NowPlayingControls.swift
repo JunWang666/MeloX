@@ -199,20 +199,7 @@ struct NowPlayingTransportControls: View {
     var body: some View {
         HStack(spacing: isTablet ? 0 : nil) {
             if isTablet {
-                Button(action: player.toggleShuffle) {
-                    Image(systemName: "shuffle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(player.isShuffled ? .red : .white.opacity(0.58))
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    player.isShuffled
-                        ? L10n.string("ui.player.shuffle_off")
-                        : L10n.string("ui.player.shuffle_on")
-                )
-                .accessibilityAddTraits(player.isShuffled ? .isSelected : [])
+                NowPlayingPlaybackModeMenu()
             }
 
             Spacer(minLength: isTablet ? 0 : nil)
@@ -298,16 +285,9 @@ struct NowPlayingTransportControls: View {
             Spacer(minLength: isTablet ? 0 : nil)
 
             if isTablet {
-                Button(action: player.cycleRepeatMode) {
-                    Image(systemName: player.repeatMode.systemImage)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(player.repeatMode == .off ? .white.opacity(0.58) : .red)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(player.repeatMode.accessibilityTitle)
-                .accessibilityAddTraits(player.repeatMode == .off ? [] : .isSelected)
+                Color.clear
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
             }
         }
         .frame(height: isTablet ? 52 : 82)

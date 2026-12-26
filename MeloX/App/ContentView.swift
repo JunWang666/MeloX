@@ -342,6 +342,13 @@ struct ContentView: View {
             hasHandledHeartModeLaunch = true
             return
         }
+        if player.isHeartModeActive, !player.queue.isEmpty {
+            hasHandledHeartModeLaunch = true
+            if !player.isPlaying {
+                player.togglePlayback()
+            }
+            return
+        }
         guard library.canStartHeartMode,
               let playlistID = library.likedPlaylistID,
               let seedSongID = library.randomHeartModeSeedSongID() else {

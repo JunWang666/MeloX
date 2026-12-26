@@ -48,6 +48,11 @@ final class PlayerStore {
     private(set) var volume: Double = 1
     private(set) var isListenTogetherSessionActive = false
     private(set) var isHeartModeActive = false
+    private(set) var isStartingHeartMode = false
+    private(set) var isReshuffling = false
+    private(set) var heartModeTrackOrigins: [Int: HeartModeTrackOrigin] = [:]
+    private(set) var modeFeedbackToast: PlaybackModeToast?
+    @ObservationIgnored private var heartModeRequestGeneration = 0
     private var roamingSession: UUID?
     @ObservationIgnored private var roamingPage: Task<Void, Error>?
     var isPrivateRoaming: Bool { roamingSession != nil }
@@ -117,6 +122,16 @@ final class PlayerStore {
     var isShuffled: Bool { playbackQueue.isShuffled }
     var unplayedQueueIndices: [Int] {
         playbackQueue.upcomingIndices(wraps: false)
+    }
+    var playedQueueIndices: [Int] {
+        playbackQueue.historyIndices(includesCurrent: false)
+    }
+    func clearPlaybackHistory() {
+        guard !isListenTogetherSessionActive else { return }
+        cancelAutoMixPreparation()
+        playbackQueue.clearHistory()
+        persistSnapshot()
+        prepareAutoMixIfNeeded()
     }
     var upcomingQueueIndices: [Int] {
         playbackQueue.upcomingIndices(
@@ -390,6 +405,16 @@ final class PlayerStore {
         historySourceID = snapshot.historySourceID
         roamingSession = snapshot.privateRoamingEnabled == true && !settings.cookie.isEmpty ? UUID() : nil
         isHeartModeActive = snapshot.heartModeEnabled ?? false
+        var restoredOrigins: [Int: HeartModeTrackOrigin] = [:]
+        if isHeartModeActive {
+            for id in snapshot.heartModeLikedSongIDs ?? [] {
+                restoredOrigins[id] = .liked
+            }
+            for id in snapshot.heartModeRecommendedSongIDs ?? [] {
+                restoredOrigins[id] = .recommended
+            }
+        }
+        heartModeTrackOrigins = restoredOrigins
         isAutoplayEnabled = snapshot.autoplayEnabled ?? false
         isAutoMixEnabled = snapshot.autoMixEnabled ?? false
         updateQueueModeIndicator(
@@ -428,7 +453,7 @@ final class PlayerStore {
         isAutoplayEnabled = false
         isAutoMixEnabled = false
         endPrivateRoaming()
-        isHeartModeActive = false
+        clearHeartModeState()
         cancelAutoMixPreparation()
         updateQueueModeIndicator()
         persistSnapshot()
@@ -466,7 +491,7 @@ final class PlayerStore {
         }
 
         endPrivateRoaming()
-        isHeartModeActive = false
+        clearHeartModeState()
         if adoptsRoomPlayMode, !listenTogetherPlayModeTouched {
             applyListenTogetherPlayMode(playMode)
         }
@@ -601,7 +626,7 @@ final class PlayerStore {
         let formerQueueIDs = listenTogetherDisplaySongIDs
         recordCurrentPlayback()
         if songs != nil || !queue.contains(where: { $0.id == song.id }) { endPrivateRoaming() }
-        isHeartModeActive = false
+        clearHeartModeState()
         var generation: Int?
         if let songs, !songs.isEmpty {
             let index = songs.firstIndex(where: { $0.id == song.id }) ?? 0
@@ -675,25 +700,275 @@ final class PlayerStore {
         try await task.value
     }
 
+    var activePlaybackMode: NowPlayingPlaybackMode {
+        if isHeartModeActive { return .heartMode }
+        if repeatMode == .one { return .repeatOne }
+        if isShuffled { return .shuffle }
+        if repeatMode == .all { return .repeatAll }
+        return .sequential
+    }
+
+    func heartModeTrackOrigin(
+        for song: Song,
+        isInLikedLibrary: Bool
+    ) -> HeartModeTrackOrigin? {
+        guard isHeartModeActive else { return nil }
+        return heartModeTrackOrigins[song.id]
+            ?? (isInLikedLibrary ? .liked : .recommended)
+    }
+
+    func presentModeToast(
+        systemImage: String,
+        title: String,
+        tone: PlaybackModeToastTone = .standard
+    ) {
+        modeFeedbackToast = PlaybackModeToast(
+            systemImage: systemImage,
+            title: title,
+            tone: tone
+        )
+    }
+
+    func dismissModeToast(id: UUID? = nil) {
+        guard id == nil || modeFeedbackToast?.id == id else { return }
+        modeFeedbackToast = nil
+    }
+
+    private func clearHeartModeState() {
+        heartModeRequestGeneration += 1
+        isStartingHeartMode = false
+        isHeartModeActive = false
+        heartModeTrackOrigins = [:]
+    }
+
     func playHeartMode(
         playlistID: Int,
         seedSongID: Int
     ) async throws {
-        let songs = try await api.intelligenceModeSongs(
+        heartModeRequestGeneration += 1
+        let requestGen = heartModeRequestGeneration
+        isStartingHeartMode = true
+        defer {
+            if heartModeRequestGeneration == requestGen {
+                isStartingHeartMode = false
+            }
+        }
+        let result = try await api.intelligenceModePlaylist(
             seedSongID: seedSongID,
             playlistID: playlistID
         )
         try Task.checkCancellation()
+        guard heartModeRequestGeneration == requestGen else { return }
         await replaceQueueAndPlay(
-            songs,
+            result.songs,
             sourceID: playlistID,
-            activatesHeartMode: true
+            activatesHeartMode: true,
+            heartModeOrigins: result.originsBySongID
         )
     }
 
+    func activateHeartModeFromCurrentSong(
+        playlistID: Int,
+        currentSongIsLiked: Bool,
+        fallbackSeedSongID: Int?
+    ) async throws {
+        guard !isListenTogetherSessionActive else { return }
+        if let current = currentSong,
+           current.id > 0,
+           !current.isPodcastProgram,
+           currentSongIsLiked {
+            heartModeRequestGeneration += 1
+            let requestGen = heartModeRequestGeneration
+            isStartingHeartMode = true
+            defer {
+                if heartModeRequestGeneration == requestGen {
+                    isStartingHeartMode = false
+                }
+            }
+            let result = try await api.intelligenceModePlaylist(
+                seedSongID: current.id,
+                playlistID: playlistID
+            )
+            try Task.checkCancellation()
+            guard heartModeRequestGeneration == requestGen,
+                  currentSong?.id == current.id else {
+                return
+            }
+            let historySongs = playbackQueue.historyIndices(includesCurrent: false).compactMap {
+                queue.indices.contains($0) ? queue[$0] : nil
+            }
+            let followingSongs = result.songs.filter { $0.id != current.id }
+            let newQueue = historySongs + [current] + followingSongs
+            let newCurrentIndex = historySongs.count
+            var origins = result.originsBySongID
+            origins[current.id] = .liked
+            shuffle.cancel()
+            cancelAutoMixPreparation()
+            endPrivateRoaming()
+            _ = claimQueueGeneration()
+            queueEditedSinceReplace = false
+            playbackQueue.replace(with: newQueue, startingAt: newCurrentIndex, shuffleOrder: nil)
+            repeatMode = .off
+            isAutoplayEnabled = true
+            historySourceID = playlistID
+            isHeartModeActive = true
+            heartModeTrackOrigins = origins
+            updateQueueModeIndicator(preferred: .heartMode)
+            nowPlayingSession.setSong(
+                current,
+                duration: duration,
+                queueIndex: newCurrentIndex,
+                queueCount: newQueue.count,
+                lyricsDisplaySettings: nowPlayingLyricsDisplaySettings
+            )
+            updateNowPlayingState()
+            persistSnapshot()
+            prepareAutoMixIfNeeded()
+            if followingSongs.isEmpty {
+                Task { @MainActor [weak self] in
+                    await self?.appendAutoplayRecommendationsIfNeeded()
+                }
+            }
+        } else {
+            guard let seedID = fallbackSeedSongID else {
+                throw APIError.server(
+                    statusCode: 200,
+                    message: L10n.string("ui.home.error.liked_songs_required")
+                )
+            }
+            try await playHeartMode(playlistID: playlistID, seedSongID: seedID)
+        }
+    }
+
+    func rerollHeartMode(
+        playlistID: Int,
+        seedSongID: Int,
+        currentSongIsLiked: Bool
+    ) async throws {
+        guard !isListenTogetherSessionActive else { return }
+        if let current = currentSong,
+           current.id > 0,
+           !current.isPodcastProgram {
+            heartModeRequestGeneration += 1
+            let requestGen = heartModeRequestGeneration
+            isStartingHeartMode = true
+            defer {
+                if heartModeRequestGeneration == requestGen {
+                    isStartingHeartMode = false
+                }
+            }
+            let result = try await api.intelligenceModePlaylist(
+                seedSongID: seedSongID,
+                playlistID: playlistID
+            )
+            try Task.checkCancellation()
+            guard heartModeRequestGeneration == requestGen,
+                  currentSong?.id == current.id else {
+                return
+            }
+            let historySongs = playbackQueue.historyIndices(includesCurrent: false).compactMap {
+                queue.indices.contains($0) ? queue[$0] : nil
+            }
+            let followingSongs = result.songs.filter { $0.id != current.id }
+            let newQueue = historySongs + [current] + followingSongs
+            let newCurrentIndex = historySongs.count
+            var origins = heartModeTrackOrigins
+            for (songID, origin) in result.originsBySongID {
+                origins[songID] = origin
+            }
+            origins[current.id] = origins[current.id] ?? (currentSongIsLiked ? .liked : .recommended)
+            shuffle.cancel()
+            cancelAutoMixPreparation()
+            endPrivateRoaming()
+            _ = claimQueueGeneration()
+            queueEditedSinceReplace = false
+            playbackQueue.replace(with: newQueue, startingAt: newCurrentIndex, shuffleOrder: nil)
+            repeatMode = .off
+            isAutoplayEnabled = true
+            historySourceID = playlistID
+            isHeartModeActive = true
+            heartModeTrackOrigins = origins
+            updateQueueModeIndicator(preferred: .heartMode)
+            nowPlayingSession.setSong(
+                current,
+                duration: duration,
+                queueIndex: newCurrentIndex,
+                queueCount: newQueue.count,
+                lyricsDisplaySettings: nowPlayingLyricsDisplaySettings
+            )
+            updateNowPlayingState()
+            persistSnapshot()
+            prepareAutoMixIfNeeded()
+            if followingSongs.isEmpty {
+                Task { @MainActor [weak self] in
+                    await self?.appendAutoplayRecommendationsIfNeeded()
+                }
+            }
+        } else {
+            try await playHeartMode(playlistID: playlistID, seedSongID: seedSongID)
+        }
+    }
+
+    func reshuffleUpcomingQueue() async -> Bool {
+        guard isShuffled, !isListenTogetherSessionActive, !isReshuffling else {
+            return false
+        }
+        let upcomingSnapshot = playbackQueue.upcomingShuffleSongIndices()
+        guard upcomingSnapshot.count > 1 else { return false }
+
+        isReshuffling = true
+        defer { isReshuffling = false }
+
+        let songsSnapshot = queue
+        var candidateOrder: [Int] = []
+        do {
+            let offsets = try await shuffle.order(
+                for: upcomingSnapshot.map { songsSnapshot[$0].cloudShuffleID },
+                client: api.client,
+                exclusive: false
+            )
+            let mapped = offsets.compactMap { offset in
+                upcomingSnapshot.indices.contains(offset) ? upcomingSnapshot[offset] : nil
+            }
+            if mapped.count == upcomingSnapshot.count,
+               Set(mapped) == Set(upcomingSnapshot),
+               mapped != upcomingSnapshot {
+                candidateOrder = mapped
+            }
+        } catch is CancellationError {
+            return false
+        } catch {
+            // Fall back to a local shuffle below.
+        }
+
+        if candidateOrder.isEmpty {
+            var localOrder = upcomingSnapshot
+            for _ in 0..<3 {
+                localOrder.shuffle()
+                if localOrder != upcomingSnapshot { break }
+            }
+            candidateOrder = localOrder
+        }
+
+        guard !Task.isCancelled,
+              isShuffled,
+              queue.map(\.id) == songsSnapshot.map(\.id),
+              Set(playbackQueue.upcomingShuffleSongIndices()) == Set(upcomingSnapshot) else {
+            return false
+        }
+
+        queueEditedSinceReplace = false
+        cancelAutoMixPreparation()
+        playbackQueue.replaceUpcomingShuffleOrder(candidateOrder)
+        persistSnapshot()
+        prepareAutoMixIfNeeded()
+        return true
+    }
+
     func disableHeartMode() {
-        guard isHeartModeActive else { return }
-        isHeartModeActive = false
+        guard isHeartModeActive || isStartingHeartMode else { return }
+        clearHeartModeState()
+        updateQueueModeIndicator()
         persistSnapshot()
     }
 
@@ -703,6 +978,7 @@ final class PlayerStore {
         sourceID: Int?,
         shuffled: Bool = false,
         activatesHeartMode: Bool,
+        heartModeOrigins: [Int: HeartModeTrackOrigin] = [:],
         privateRoaming: Bool = false
     ) async -> Int? {
         guard let first = songs.first else { return nil }
@@ -721,11 +997,21 @@ final class PlayerStore {
         let queueChanged = songs.map(\.id) != listenTogetherDisplaySongIDs
         let generation = claimQueueGeneration()
         playbackQueue.replace(with: songs, startingAt: order?.first ?? 0, shuffleOrder: order)
-        updateQueueModeIndicator(preferred: .shuffle)
         historySourceID = sourceID
         endPrivateRoaming()
         if privateRoaming { roamingSession = UUID() }
-        isHeartModeActive = activatesHeartMode
+        if activatesHeartMode {
+            isHeartModeActive = true
+            heartModeTrackOrigins = heartModeOrigins
+            repeatMode = .off
+            if !isListenTogetherSessionActive {
+                isAutoplayEnabled = true
+            }
+            updateQueueModeIndicator(preferred: .heartMode)
+        } else {
+            clearHeartModeState()
+            updateQueueModeIndicator(preferred: .shuffle)
+        }
         hasRecordedCurrentStart = false
         await loadCurrentSong(autoplay: true, reportsToRoom: true, queueChanged: queueChanged)
         return generation
@@ -1290,6 +1576,51 @@ final class PlayerStore {
         persistSnapshot()
     }
 
+    func applyStandardPlaybackMode(_ mode: NowPlayingPlaybackMode) {
+        if isListenTogetherSessionActive {
+            listenTogetherPlayModeTouched = true
+        }
+        if isHeartModeActive || isStartingHeartMode {
+            clearHeartModeState()
+        }
+        cancelAutoMixPreparation()
+        switch mode {
+        case .sequential:
+            repeatMode = .off
+            if shuffle.isPending { shuffle.cancel() }
+            if isShuffled { playbackQueue.setShuffleOrder(nil) }
+            updateQueueModeIndicator()
+            persistSnapshot()
+            prepareAutoMixIfNeeded()
+        case .repeatAll:
+            repeatMode = .all
+            if shuffle.isPending { shuffle.cancel() }
+            if isShuffled { playbackQueue.setShuffleOrder(nil) }
+            queueModeIndicator = .repeatAll
+            persistSnapshot()
+            prepareAutoMixIfNeeded()
+        case .repeatOne:
+            repeatMode = .one
+            if shuffle.isPending { shuffle.cancel() }
+            if isShuffled { playbackQueue.setShuffleOrder(nil) }
+            queueModeIndicator = .repeatOne
+            persistSnapshot()
+        case .shuffle:
+            if repeatMode == .one {
+                repeatMode = .off
+            }
+            if !isShuffled {
+                toggleShuffle()
+            } else {
+                updateQueueModeIndicator(preferred: .shuffle)
+                persistSnapshot()
+                prepareAutoMixIfNeeded()
+            }
+        case .heartMode:
+            break
+        }
+    }
+
     func toggleShuffle() {
         if isListenTogetherSessionActive {
             listenTogetherPlayModeTouched = true
@@ -1301,6 +1632,9 @@ final class PlayerStore {
         if isShuffled {
             applyShuffleOrder(nil)
             return
+        }
+        if isHeartModeActive || isStartingHeartMode {
+            clearHeartModeState()
         }
 
         let songs = queue
@@ -2131,6 +2465,12 @@ final class PlayerStore {
             persistence.clear()
             return
         }
+        let recommendedIDs = isHeartModeActive
+            ? heartModeTrackOrigins.compactMap { $0.value == .recommended ? $0.key : nil }
+            : nil
+        let likedIDs = isHeartModeActive
+            ? heartModeTrackOrigins.compactMap { $0.value == .liked ? $0.key : nil }
+            : nil
         persistence.save(
             PlaybackSnapshot(
                 queue: queue,
@@ -2145,7 +2485,9 @@ final class PlayerStore {
                 privateRoamingEnabled: isPrivateRoaming,
                 autoplayEnabled: isAutoplayEnabled,
                 autoMixEnabled: isAutoMixEnabled,
-                queueModeIndicator: queueModeIndicator?.rawValue
+                queueModeIndicator: queueModeIndicator?.rawValue,
+                heartModeRecommendedSongIDs: recommendedIDs,
+                heartModeLikedSongIDs: likedIDs
             )
         )
     }
@@ -2160,6 +2502,8 @@ final class PlayerStore {
 
         if repeatMode == .one {
             queueModeIndicator = .repeatOne
+        } else if isHeartModeActive {
+            queueModeIndicator = .heartMode
         } else if repeatMode == .all {
             queueModeIndicator = .repeatAll
         } else if isShuffled {
@@ -2187,6 +2531,8 @@ final class PlayerStore {
             isAutoplayEnabled
         case .autoMix:
             isAutoMixEnabled
+        case .heartMode:
+            isHeartModeActive
         }
     }
 

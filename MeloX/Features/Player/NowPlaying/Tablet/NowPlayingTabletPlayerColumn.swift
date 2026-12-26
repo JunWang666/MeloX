@@ -42,6 +42,8 @@ struct NowPlayingTabletPlayerColumn: View {
 }
 
 private struct NowPlayingTabletMetadata: View {
+    @Environment(ListenTogetherStore.self) private var listenTogether
+
     let song: Song
 
     var body: some View {
@@ -61,8 +63,7 @@ private struct NowPlayingTabletMetadata: View {
                 .foregroundStyle(.white.opacity(0.6))
                 .lineLimit(1)
 
-                HStack(spacing: 8) {
-                    HeartModeNowPlayingBadge()
+                if listenTogether.room != nil {
                     ListenTogetherNowPlayingBadge()
                 }
             }

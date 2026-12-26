@@ -87,8 +87,14 @@ final class LibraryStore {
         likedPlaylistID != nil && favoriteSongTotalCount > 0
     }
 
-    func randomHeartModeSeedSongID() -> Int? {
-        favoriteSongIDs.randomElement()
+    func randomHeartModeSeedSongID(excluding excludedSongID: Int? = nil) -> Int? {
+        if let excludedSongID {
+            let candidates = favoriteSongIDs.filter { $0 != excludedSongID }
+            if let pick = candidates.randomElement() {
+                return pick
+            }
+        }
+        return favoriteSongIDs.randomElement()
     }
 
     var hasCurrentFavoriteStatus: Bool {

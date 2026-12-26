@@ -14,6 +14,8 @@ struct PlaybackSnapshot: Codable {
     let autoplayEnabled: Bool?
     let autoMixEnabled: Bool?
     let queueModeIndicator: String?
+    let heartModeRecommendedSongIDs: [Int]?
+    let heartModeLikedSongIDs: [Int]?
 }
 
 @MainActor

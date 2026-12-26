@@ -22,6 +22,7 @@ struct NowPlayingTabletPanels: View {
                 song: song,
                 presentation: .tablet,
                 artworkNamespace: artworkNamespace,
+                isActive: page == .queue,
                 usesArtworkTransition: false,
                 showsSongHeader: false
             )

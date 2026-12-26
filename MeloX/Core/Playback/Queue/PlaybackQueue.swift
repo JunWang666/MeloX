@@ -29,6 +29,7 @@ enum QueuePlaybackModeIndicator: String {
     case repeatOne
     case autoplay
     case autoMix
+    case heartMode
 
     var systemImage: String {
         switch self {
@@ -42,8 +43,53 @@ enum QueuePlaybackModeIndicator: String {
             "infinity"
         case .autoMix:
             "circle.circle.fill"
+        case .heartMode:
+            "heart.fill"
         }
     }
+}
+
+enum NowPlayingPlaybackMode: String, CaseIterable, Identifiable {
+    case sequential
+    case repeatAll
+    case repeatOne
+    case shuffle
+    case heartMode
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sequential: L10n.string("ui.player.mode.sequential")
+        case .repeatAll: L10n.string("ui.player.repeat.all")
+        case .repeatOne: L10n.string("ui.player.repeat.one")
+        case .shuffle: L10n.string("ui.player.shuffle")
+        case .heartMode: L10n.string("ui.home.action.heart_mode")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .sequential: "arrow.right"
+        case .repeatAll: "repeat"
+        case .repeatOne: "repeat.1"
+        case .shuffle: "shuffle"
+        case .heartMode: "heart.fill"
+        }
+    }
+}
+
+enum PlaybackModeToastTone: Equatable {
+    case standard
+    case heartMode
+    case warning
+}
+
+struct PlaybackModeToast: Equatable, Identifiable {
+    let id = UUID()
+    let systemImage: String
+    let title: String
+    let tone: PlaybackModeToastTone
 }
 
 struct PlaybackQueue {
@@ -75,6 +121,42 @@ struct PlaybackQueue {
         let remaining = Array(order.dropFirst(nextPosition))
         guard wraps, position > 0 else { return remaining }
         return remaining + Array(order.prefix(position))
+    }
+
+    func historyIndices(includesCurrent: Bool = false) -> [Int] {
+        guard currentSong != nil else { return [] }
+        if isShuffled {
+            let end = includesCurrent
+                ? min(shuffledPosition + 1, shuffledOrder.count)
+                : min(shuffledPosition, shuffledOrder.count)
+            return Array(shuffledOrder.prefix(end))
+        }
+        let end = includesCurrent
+            ? min(currentIndex + 1, songs.count)
+            : min(currentIndex, songs.count)
+        return Array(songs.indices.prefix(end))
+    }
+
+    mutating func clearHistory() {
+        let removedIndices = Set(historyIndices(includesCurrent: false))
+        guard !removedIndices.isEmpty else { return }
+        retainSongs(excluding: removedIndices)
+    }
+
+    private mutating func retainSongs(excluding removedIndices: Set<Int>) {
+        var remappedIndex: [Int: Int] = [:]
+        var retainedSongs: [Song] = []
+        retainedSongs.reserveCapacity(songs.count - removedIndices.count)
+        for (oldIndex, song) in songs.enumerated()
+            where !removedIndices.contains(oldIndex) {
+            remappedIndex[oldIndex] = retainedSongs.count
+            retainedSongs.append(song)
+        }
+        songs = retainedSongs
+        currentIndex = remappedIndex[currentIndex] ?? 0
+        guard isShuffled else { return }
+        shuffledOrder = shuffledOrder.compactMap { remappedIndex[$0] }
+        alignShufflePosition()
     }
 
     mutating func restore(
