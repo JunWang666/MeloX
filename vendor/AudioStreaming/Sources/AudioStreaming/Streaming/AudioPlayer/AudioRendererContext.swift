@@ -23,6 +23,12 @@ final class AudioRendererContext {
     let framesRequiredToStartPlaying: Double
     let framesRequiredAfterRebuffering: Double
     let framesRequiredForDataAfterSeekPlaying: Double
+    let sampleRate: Double
+    let channelCount: Int
+
+    var decodedStreamFrameOffset: Int64 = 0
+    var renderedStreamFrameOffset: Int64 = 0
+    var vocalAttenuator: AudioVocalAttenuator?
 
     let waitingForDataAfterSeekFrameCount = Atomic<Int32>(0)
 
@@ -32,6 +38,8 @@ final class AudioRendererContext {
         self.configuration = configuration
 
         let canonicalStream = outputAudioFormat.basicStreamDescription
+        sampleRate = canonicalStream.mSampleRate
+        channelCount = Int(canonicalStream.mChannelsPerFrame)
 
         framesRequiredToStartPlaying = Double(canonicalStream.mSampleRate) * Double(configuration.secondsRequiredToStartPlaying)
         framesRequiredAfterRebuffering = Double(canonicalStream.mSampleRate) * Double(configuration.secondsRequiredToStartPlayingAfterBufferUnderrun)
@@ -61,10 +69,16 @@ final class AudioRendererContext {
     }
 
     /// Resets the `BufferContext`
-    func resetBuffers() {
-        lock.lock(); defer { lock.unlock() }
+    func resetBuffers(startFrameOffset: Int64 = 0) {
+        let attenuator: AudioVocalAttenuator?
+        lock.lock()
         bufferContext.frameStartIndex = 0
         bufferContext.frameUsedCount = 0
+        decodedStreamFrameOffset = startFrameOffset
+        renderedStreamFrameOffset = startFrameOffset
+        attenuator = vocalAttenuator
+        lock.unlock()
+        attenuator?.reset(sampleRate: sampleRate, channels: channelCount, startFrameOffset: startFrameOffset)
     }
 }
 

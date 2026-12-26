@@ -200,6 +200,7 @@ final class AppSettings {
         static let lyricsLongPressToShare = "lyricsLongPressToShare"
         static let lyricsWordByWord = "lyricsWordByWord"
         static let lyricsPseudoWordByWord = "lyricsPseudoWordByWord"
+        static let karaokeVocalLevel = "karaokeVocalLevel"
         static let lyricsDuetLayoutEnabled = "lyricsDuetLayoutEnabled"
         static let lyricsAMLLSourceEnabled = "lyricsAMLLSourceEnabled"
         static let lyricsQQMusicSourceEnabled = "lyricsQQMusicSourceEnabled"
@@ -777,6 +778,17 @@ final class AppSettings {
 
     var lyricsPseudoWordByWord: Bool {
         didSet { defaults.set(lyricsPseudoWordByWord, forKey: Key.lyricsPseudoWordByWord) }
+    }
+
+    var karaokeVocalLevel: Double {
+        didSet {
+            let clamped = min(max(karaokeVocalLevel, 0), 1)
+            if clamped != karaokeVocalLevel {
+                karaokeVocalLevel = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Key.karaokeVocalLevel)
+        }
     }
 
     var lyricsDuetLayoutEnabled: Bool {
@@ -1450,6 +1462,9 @@ final class AppSettings {
         ) as? Bool ?? true
         lyricsWordByWord = defaults.object(forKey: Key.lyricsWordByWord) as? Bool ?? true
         lyricsPseudoWordByWord = defaults.object(forKey: Key.lyricsPseudoWordByWord) as? Bool ?? false
+        let storedKaraokeVocalLevel = defaults.object(forKey: Key.karaokeVocalLevel) as? Double
+            ?? Double(KaraokeVocalConfiguration.defaultActiveVocalLevel)
+        karaokeVocalLevel = min(max(storedKaraokeVocalLevel, 0), 1)
         lyricsDuetLayoutEnabled = defaults.object(
             forKey: Key.lyricsDuetLayoutEnabled
         ) as? Bool ?? true
@@ -1867,6 +1882,7 @@ final class AppSettings {
         lyricsLongPressToShare = true
         lyricsWordByWord = true
         lyricsPseudoWordByWord = false
+        karaokeVocalLevel = Double(KaraokeVocalConfiguration.defaultActiveVocalLevel)
         lyricsDuetLayoutEnabled = true
         lyricsAMLLSourceEnabled = true
         lyricsQQMusicSourceEnabled = true

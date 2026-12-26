@@ -149,6 +149,14 @@ open class AudioPlayer {
         frameFilterProcessor
     }
 
+    public var vocalAttenuator: AudioVocalAttenuator? {
+        get { rendererContext.lock.withLock { rendererContext.vocalAttenuator } }
+        set {
+            rendererContext.lock.withLock { rendererContext.vocalAttenuator = newValue }
+            newValue?.reset(sampleRate: outputAudioFormat.sampleRate, channels: Int(outputAudioFormat.channelCount), startFrameOffset: 0)
+        }
+    }
+
     /// An `AVAudioFormat` object for the canonical audio stream
     private var outputAudioFormat: AVAudioFormat = .init(commonFormat: .pcmFormatFloat32, sampleRate: 44100.0, channels: 2, interleaved: true)!
 
@@ -1123,6 +1131,11 @@ extension AudioPlayer: AudioStreamSourceDelegate {
         readingEntry.lock.lock()
         readingEntry.framesState.lastFrameQueued = readingEntry.framesState.queued
         readingEntry.lock.unlock()
+
+        let (attenuator, decodedFrames) = rendererContext.lock.withLock {
+            (rendererContext.vocalAttenuator, rendererContext.decodedStreamFrameOffset)
+        }
+        attenuator?.markEndOfStream(at: decodedFrames)
 
         readingEntry.delegate = nil
         readingEntry.close()

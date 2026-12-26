@@ -36,6 +36,7 @@ final class AudioPlaybackEngine {
     var onDurationChanged: ((TimeInterval) -> Void)?
     var onPlaybackEnded: (() -> Void)?
     var onFailure: ((Error) -> Void)?
+    var onVocalStatusChanged: ((KaraokeVocalStatus) -> Void)?
     var onAutoMixTransitionBegan: ((Int, AutoMixTransitionPlan) -> Void)?
     var onAutoMixTransitionProgress: ((Double) -> Void)?
     var onAutoMixPlaybackHandoff: ((Int) -> Void)?
@@ -152,6 +153,9 @@ final class AudioPlaybackEngine {
     func setEqualizerConfiguration(_ configuration: AudioEqualizerConfiguration) {
         for deck in decks { deck.setEqualizerConfiguration(configuration) }
     }
+    func setVocalAttenuation(isEnabled: Bool, vocalLevel: Float) {
+        autoMixController.setVocalAttenuation(isEnabled: isEnabled, vocalLevel: vocalLevel)
+    }
     #if os(macOS)
     func setSpatialAudioMode(_ mode: SpatialAudioMode) {
         spatialAudioMode = mode
@@ -233,6 +237,9 @@ final class AudioPlaybackEngine {
         }
         autoMixController.onPreparationFailed = { [weak self] identifier, error in
             self?.onAutoMixPreparationFailed?(identifier, error)
+        }
+        autoMixController.onVocalStatusChanged = { [weak self] status in
+            self?.onVocalStatusChanged?(status)
         }
     }
 

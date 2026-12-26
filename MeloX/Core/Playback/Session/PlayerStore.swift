@@ -67,6 +67,13 @@ final class PlayerStore {
         PlaybackBeatAnalysisStatus = .idle
     private(set) var effectivePlaybackQuality: MusicQuality?
     private(set) var sleepTimer: PlaybackSleepTimer
+    private(set) var isKaraokeEnabled = false
+    private(set) var karaokeVocalLevel: Float = KaraokeVocalConfiguration.defaultActiveVocalLevel
+    private(set) var karaokeStatus: KaraokeVocalStatus = .idle
+
+    var isKaraokeAvailableForCurrentSong: Bool {
+        currentSong != nil && currentSong?.isPodcastProgram != true
+    }
 
     var currentAudioSpectrum: PlaybackAudioSpectrumSnapshot {
         engine.audioSpectrumSnapshot
@@ -332,6 +339,7 @@ final class PlayerStore {
         self.lyricsNotificationController =
             lyricsNotificationController
         sleepTimer = PlaybackSleepTimer()
+        karaokeVocalLevel = Float(min(max(settings.karaokeVocalLevel, 0), 1))
         bindEngine()
         bindAutoMixCoordinator()
         bindRemoteCommands()
@@ -1235,6 +1243,34 @@ final class PlayerStore {
         engine.setEqualizerConfiguration(settings.equalizer.configuration)
     }
 
+    func toggleKaraoke() {
+        if isKaraokeEnabled {
+            setKaraokeEnabled(false)
+        } else {
+            if karaokeVocalLevel >= 0.99 {
+                karaokeVocalLevel = KaraokeVocalConfiguration.defaultActiveVocalLevel
+                settings.karaokeVocalLevel = Double(karaokeVocalLevel)
+            }
+            setKaraokeEnabled(true)
+        }
+    }
+
+    func setKaraokeEnabled(_ enabled: Bool) {
+        let resolved = enabled && isKaraokeAvailableForCurrentSong
+        isKaraokeEnabled = resolved
+        engine.setVocalAttenuation(isEnabled: resolved, vocalLevel: karaokeVocalLevel)
+    }
+
+    func setKaraokeVocalLevel(_ level: Float) {
+        let clamped = min(max(level, 0), 1)
+        karaokeVocalLevel = clamped
+        settings.karaokeVocalLevel = Double(clamped)
+        if isKaraokeAvailableForCurrentSong {
+            isKaraokeEnabled = true
+            engine.setVocalAttenuation(isEnabled: true, vocalLevel: clamped)
+        }
+    }
+
     func cycleRepeatMode() {
         if isListenTogetherSessionActive {
             listenTogetherPlayModeTouched = true
@@ -1388,6 +1424,9 @@ final class PlayerStore {
         // Finish those callbacks before initializing the incoming song's timeline.
         engine.unload()
         currentSong = song
+        if song.isPodcastProgram && isKaraokeEnabled {
+            setKaraokeEnabled(false)
+        }
         let cachedDetailedSong = detailedPlaybackSongs[song.id]
         resolveCurrentSongAudioAvailability(
             for: song,
@@ -1606,6 +1645,9 @@ final class PlayerStore {
         engine.onOutputRouteChanged = { [weak self] in
             guard let self else { return }
             self.settings.airPlayLyricsLatency = self.engine.airPlayOutputLatency
+        }
+        engine.onVocalStatusChanged = { [weak self] status in
+            self?.karaokeStatus = status
         }
         engine.onStateChanged = { [weak self] state in
             guard let self else { return }

@@ -115,6 +115,17 @@ struct DesktopNowPlayingPlayerColumn: View {
                 }
 
                 Divider()
+                if !song.isPodcastProgram {
+                    Button(
+                        model.player.isKaraokeEnabled
+                            ? "ui.karaoke.disable"
+                            : "ui.karaoke.enable",
+                        systemImage: "music.mic"
+                    ) {
+                        model.player.toggleKaraoke()
+                    }
+                    Divider()
+                }
                 if song.id > 0, model.settings.isContentFeatureEnabled(.downloads) {
                     Button("ui.common.download", systemImage: "arrow.down.circle") {
                         model.downloads.start(

@@ -114,6 +114,8 @@ final class AudioPlayerRenderProcessor: NSObject {
         }
 
         var totalFramesCopied: UInt32 = 0
+        var renderOffset: Int64 = 0
+        var renderAttenuator: AudioVocalAttenuator?
         if used > 0 && !waitForBuffer && playingEntry != nil && state.contains(.running) && state != .paused {
             if end > start {
                 let framesToCopy = min(inNumberFrames, used)
@@ -132,8 +134,11 @@ final class AudioPlayerRenderProcessor: NSObject {
                 totalFramesCopied = framesToCopy
 
                 rendererContext.lock.lock()
+                renderOffset = rendererContext.renderedStreamFrameOffset
+                renderAttenuator = rendererContext.vocalAttenuator
                 bufferContext.frameStartIndex = (bufferContext.frameStartIndex + totalFramesCopied) % bufferContext.totalFrameCount
                 bufferContext.frameUsedCount -= totalFramesCopied
+                rendererContext.renderedStreamFrameOffset += Int64(totalFramesCopied)
                 rendererContext.lock.unlock()
 
             } else {
@@ -170,9 +175,17 @@ final class AudioPlayerRenderProcessor: NSObject {
                 totalFramesCopied = frameToCopy + moreFramesToCopy
 
                 rendererContext.lock.lock()
+                renderOffset = rendererContext.renderedStreamFrameOffset
+                renderAttenuator = rendererContext.vocalAttenuator
                 bufferContext.frameStartIndex = (bufferContext.frameStartIndex + totalFramesCopied) % bufferContext.totalFrameCount
                 bufferContext.frameUsedCount -= totalFramesCopied
+                rendererContext.renderedStreamFrameOffset += Int64(totalFramesCopied)
                 rendererContext.lock.unlock()
+            }
+
+            if !isMuted, totalFramesCopied > 0, let renderAttenuator, renderAttenuator.isEnabled,
+               let ptr = bufferList.mBuffers.mData?.assumingMemoryBound(to: Float.self) {
+                renderAttenuator.processRenderFrames(ptr, frameCount: Int(totalFramesCopied), at: renderOffset)
             }
 
             if offlineInput == nil, playerContext.internalState != .playing {

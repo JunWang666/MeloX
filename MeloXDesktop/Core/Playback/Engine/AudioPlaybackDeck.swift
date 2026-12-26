@@ -9,6 +9,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     var onSeekCompleted: (() -> Void)?
     var onEnded: (() -> Void)?
     var onFailure: ((Error) -> Void)?
+    var onVocalStatusChanged: ((KaraokeVocalStatus) -> Void)?
 
     private(set) var state: AudioPlaybackState = .idle
     private(set) var itemIdentifier: Int?
@@ -26,7 +27,14 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var wantsPlayback = false
     private var playbackRate: Float = 1
     private var outputVolume: Float = 1
+    private var channelCount: AVAudioChannelCount = 2
+    private var outputSampleRate: Double = MDXSTFTProcessor.sampleRate
+    private var isKaraokeEnabled = false
+    private var isVocalProcessingActive = false
+    private var vocalPreparationTask: Task<Void, Never>?
+    private var preparingVocalItemID: UUID?
     private let equalizer: AudioEqualizerProcessor
+    private let vocalAttenuator = CoreMLVocalAttenuator()
 
     #if os(iOS)
     private let spectrum = SharedPlaybackAudioSpectrum()
@@ -35,6 +43,12 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
 
     init(equalizerConfiguration: AudioEqualizerConfiguration) {
         equalizer = AudioEqualizerProcessor(configuration: equalizerConfiguration)
+        super.init()
+        vocalAttenuator.onStatusChanged = { [weak self] status in
+            Task { @MainActor [weak self] in
+                self?.onVocalStatusChanged?(status)
+            }
+        }
     }
 
     var hasCurrentItem: Bool { itemID != nil }
@@ -101,12 +115,15 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         let player = AudioStreaming.AudioPlayer(
             makeRecorder: record,
             configuration: AudioPlayerConfiguration(
-                bufferSizeInSeconds: max(source.preferredForwardBufferDuration, 8),
+                bufferSizeInSeconds: max(source.preferredForwardBufferDuration, 12),
                 secondsRequiredToStartPlaying: 0.15, gracePeriodAfterSeekInSeconds: 0.1),
             outputFormat: format, sampleBufferSession: Self.audioSession)
         self.player = player
+        channelCount = format?.channelCount ?? 2
+        outputSampleRate = format?.sampleRate ?? MDXSTFTProcessor.sampleRate
         player.volume = 0
         player.delegate = self
+        player.vocalAttenuator = vocalAttenuator
         player.setSpatializationFormats(spatializationFormats)
         equalizer.attach(to: player)
         #if os(iOS)
@@ -115,6 +132,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             analyzer.process(buffer: buffer)
         }
         #endif
+        updateFullTrackVocalPreparation()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 loadContinuation = continuation
@@ -176,8 +194,21 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         spatializationFormats = formats
         player?.setSpatializationFormats(formats)
     }
+    func setVocalAttenuation(isEnabled: Bool, vocalLevel: Float) {
+        isKaraokeEnabled = isEnabled
+        vocalAttenuator.configure(isEnabled: isEnabled, vocalLevel: vocalLevel)
+        updateFullTrackVocalPreparation()
+    }
+    func setVocalProcessingActive(_ isActive: Bool) {
+        isVocalProcessingActive = isActive
+        vocalAttenuator.setActiveDeck(isActive)
+        updateFullTrackVocalPreparation()
+    }
 
     func clear() {
+        vocalPreparationTask?.cancel()
+        vocalPreparationTask = nil
+        preparingVocalItemID = nil
         itemID = nil
         itemIdentifier = nil
         source = nil
@@ -187,15 +218,92 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         player?.stop()
         player = nil
         cachedTrack = nil
+        outputSampleRate = MDXSTFTProcessor.sampleRate
         initialSeek = nil
         isSeeking = false
         wantsPlayback = false
         playbackRate = 1
         error = nil
         resetAutoMixEqualizer()
+        vocalAttenuator.clear()
         loadContinuation?.resume(returning: false)
         loadContinuation = nil
         transition(to: .idle)
+    }
+
+    private func updateFullTrackVocalPreparation() {
+        guard isKaraokeEnabled,
+              isVocalProcessingActive,
+              channelCount <= 2,
+              let id = itemID,
+              let karaokeSource = makeKaraokeAudioSource() else {
+            vocalPreparationTask?.cancel()
+            vocalPreparationTask = nil
+            preparingVocalItemID = nil
+            return
+        }
+        guard !vocalAttenuator.hasFullTrackStem(for: id),
+              preparingVocalItemID != id else {
+            return
+        }
+
+        vocalPreparationTask?.cancel()
+        preparingVocalItemID = id
+        let sampleRate = outputSampleRate
+        let attenuator = vocalAttenuator
+        attenuator.beginFullTrackPreparation(for: id)
+
+        vocalPreparationTask = Task { [weak self, attenuator] in
+            do {
+                let stem = try await FullTrackVocalSeparator.shared.separate(
+                    source: karaokeSource,
+                    targetSampleRate: sampleRate,
+                    onProgress: { progress in
+                        attenuator.updateFullTrackPreparationProgress(progress, for: id)
+                    }
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self, self.itemID == id else { return }
+                    self.preparingVocalItemID = nil
+                    self.vocalPreparationTask = nil
+                    attenuator.attachFullTrackStem(stem, for: id)
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    guard let self, self.preparingVocalItemID == id else { return }
+                    self.preparingVocalItemID = nil
+                    self.vocalPreparationTask = nil
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self, self.itemID == id else { return }
+                    self.preparingVocalItemID = nil
+                    self.vocalPreparationTask = nil
+                    attenuator.fallbackToStreaming(for: id)
+                }
+            }
+        }
+    }
+
+    private func makeKaraokeAudioSource() -> KaraokeAudioSource? {
+        guard let source else { return nil }
+        let resolvedURL = cachedTrack?.url ?? source.url
+        let cacheKey: String
+        if let key = source.cacheKey {
+            cacheKey = key
+        } else if let itemIdentifier {
+            cacheKey = "song:\(itemIdentifier)|fmt:\(source.format ?? "")|br:\(source.bitrate ?? 0)|q:\(source.quality?.rawValue ?? "")"
+        } else {
+            cacheKey = source.url.absoluteString
+        }
+        return KaraokeAudioSource(
+            url: resolvedURL,
+            headers: source.headers,
+            formatHint: source.format,
+            cacheKey: cacheKey,
+            folderAccess: source.folderAccess
+        )
     }
 
     private func transition(to newState: AudioPlaybackState) {

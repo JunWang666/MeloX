@@ -23,6 +23,7 @@ final class AutoMixDeckTransitionController {
     var onPreparationFailed:
         ((Int, Error) -> Void)?
     var onActiveDeckChanged: (() -> Void)?
+    var onVocalStatusChanged: ((KaraokeVocalStatus) -> Void)?
 
     let decks: [AudioPlaybackDeck]
     private(set) var activeDeckIndex = 0
@@ -100,6 +101,29 @@ final class AutoMixDeckTransitionController {
             AudioPlaybackDeck(equalizerConfiguration: equalizerConfiguration),
         ]
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks()
+        bindVocalStatus()
+    }
+
+    func setVocalAttenuation(isEnabled: Bool, vocalLevel: Float) {
+        for deck in decks {
+            deck.setVocalAttenuation(isEnabled: isEnabled, vocalLevel: vocalLevel)
+        }
+    }
+
+    private func syncVocalProcessingActiveDecks(includeIncoming: Int? = nil) {
+        for (index, deck) in decks.enumerated() {
+            deck.setVocalProcessingActive(index == activeDeckIndex || index == includeIncoming)
+        }
+    }
+
+    private func bindVocalStatus() {
+        for (index, deck) in decks.enumerated() {
+            deck.onVocalStatusChanged = { [weak self] status in
+                guard let self, index == self.activeDeckIndex else { return }
+                self.onVocalStatusChanged?(status)
+            }
+        }
     }
 
     deinit {
@@ -131,6 +155,7 @@ final class AutoMixDeckTransitionController {
         outgoing.clear()
         deckGains = index == 0 ? [1, 0] : [0, 1]
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks()
         return true
     }
 
@@ -196,6 +221,7 @@ final class AutoMixDeckTransitionController {
         activeDeck.rate =
             wantsPlayback ? 1 : 0
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks()
         onTransitionProgress?(0)
     }
 
@@ -207,6 +233,7 @@ final class AutoMixDeckTransitionController {
         activeDeckIndex = 0
         deckGains = [1, 0]
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks()
     }
 
     func setVolume(_ volume: Double) {
@@ -309,6 +336,7 @@ final class AutoMixDeckTransitionController {
             transition: transition
         )
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks(includeIncoming: transition.incomingDeckIndex)
         decks[transition.incomingDeckIndex].play(
                 atRate:
                     incomingRate(
@@ -529,6 +557,7 @@ final class AutoMixDeckTransitionController {
             : [0, 1]
         activeTransition = nil
         applyOutputVolumes()
+        syncVocalProcessingActiveDecks()
         onActiveDeckChanged?()
         onTransitionProgress?(1)
         onTransitionCompleted?(

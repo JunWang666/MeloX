@@ -265,13 +265,13 @@ struct DesktopVolumeControl: View {
             }
     }
 
-    // The slider replaces the lyrics, queue and AirPlay buttons and their gaps.
+    // The slider replaces the karaoke, lyrics, queue and AirPlay buttons and their gaps.
     private let trackSpacing: CGFloat = 14
     private let expandedLeadingInset: CGFloat = 15
     private let buttonInset: CGFloat = 9
 
     private var expansionWidth: CGFloat {
-        3 * (DesktopBottomPlayerMetrics.trailingControlWidth
+        4 * (DesktopBottomPlayerMetrics.trailingControlWidth
             + DesktopBottomPlayerMetrics.trailingControlSpacing)
     }
 

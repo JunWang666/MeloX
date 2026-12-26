@@ -22,7 +22,8 @@ struct NowPlayingBottomControls: View {
                     showsLyricsUtilities
                     && !isInterfaceHidden,
                 hasTranslations: hasLyricsTranslations,
-                hasRomanizations: hasLyricsRomanizations
+                hasRomanizations: hasLyricsRomanizations,
+                showsKaraoke: !song.isPodcastProgram
             )
             .frame(height: Self.utilityHeight, alignment: .top)
 
@@ -97,6 +98,7 @@ private struct NowPlayingLyricsUtilityControls: View {
     let isVisible: Bool
     let hasTranslations: Bool
     let hasRomanizations: Bool
+    let showsKaraoke: Bool
 
     var body: some View {
         HStack {
@@ -114,6 +116,16 @@ private struct NowPlayingLyricsUtilityControls: View {
             }
 
             Spacer()
+
+            if showsKaraoke {
+                NowPlayingKaraokeControl()
+                    .scaleEffect(
+                        isVisible
+                            ? 1
+                            : NowPlayingInterfaceTransition
+                                .utilityHiddenScale
+                    )
+            }
         }
         .offset(
             y: isVisible

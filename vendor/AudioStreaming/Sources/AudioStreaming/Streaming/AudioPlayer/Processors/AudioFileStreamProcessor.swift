@@ -129,7 +129,8 @@ final class AudioFileStreamProcessor {
         prepareSeekDiscardBuffer()
         entry.lock.withLock { entry.seekTime = target }
         entry.reset()
-        rendererContext.resetBuffers()
+        let seekStartFrame = Int64((target * outputAudioFormat.mSampleRate).rounded())
+        rendererContext.resetBuffers(startFrameOffset: seekStartFrame)
         rendererContext.waitingForDataAfterSeekFrameCount.write { $0 = 0 }
         playerContext.setInternalState(to: .waitingForDataAfterSeek)
         entry.seek(at: Int(byteOffset))
@@ -620,8 +621,32 @@ final class AudioFileStreamProcessor {
         }
         entry.framesState.queued += Int(validFrames)
         entry.lock.unlock()
+
         rendererContext.lock.lock()
-        rendererContext.bufferContext.frameUsedCount += validFrames
+        let totalFrameCount = rendererContext.bufferContext.totalFrameCount
+        let writeStart = (rendererContext.bufferContext.frameStartIndex + rendererContext.bufferContext.frameUsedCount) % totalFrameCount
+        let sizeInBytes = rendererContext.bufferContext.sizeInBytes
+        let frameOffset = rendererContext.decodedStreamFrameOffset
+        let attenuator = rendererContext.vocalAttenuator
+        rendererContext.lock.unlock()
+
+        if validFrames > 0, let attenuator, let base = rendererContext.audioBuffer.mData {
+            let firstCount = min(validFrames, totalFrameCount - writeStart)
+            let firstPtr = (base + Int(writeStart * sizeInBytes)).assumingMemoryBound(to: Float.self)
+            attenuator.ingestDecodedFrames(firstPtr, frameCount: Int(firstCount), at: frameOffset)
+
+            let secondCount = validFrames - firstCount
+            if secondCount > 0 {
+                let secondPtr = base.assumingMemoryBound(to: Float.self)
+                attenuator.ingestDecodedFrames(secondPtr, frameCount: Int(secondCount), at: frameOffset + Int64(firstCount))
+            }
+        }
+
+        rendererContext.lock.lock()
+        if rendererContext.decodedStreamFrameOffset == frameOffset {
+            rendererContext.bufferContext.frameUsedCount += validFrames
+            rendererContext.decodedStreamFrameOffset += Int64(validFrames)
+        }
         rendererContext.lock.unlock()
     }
 

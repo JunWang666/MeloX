@@ -118,6 +118,8 @@ struct DesktopBottomPlayer: View {
 
         return ZStack(alignment: .trailing) {
             HStack(spacing: spacing) {
+                DesktopBottomBarKaraokeButton()
+
                 inspectorButton(
                     .lyrics,
                     systemImage: "quote.bubble",

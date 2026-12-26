@@ -158,6 +158,19 @@ struct NowPlayingSongActions: View {
                 }
 
                 Divider()
+                if !song.isPodcastProgram {
+                    Button {
+                        player.toggleKaraoke()
+                    } label: {
+                        Label(
+                            player.isKaraokeEnabled
+                                ? "ui.karaoke.disable"
+                                : "ui.karaoke.enable",
+                            systemImage: "music.mic"
+                        )
+                    }
+                    Divider()
+                }
                 Button {
                     player.addToPlaybackQueue(song)
                 } label: {

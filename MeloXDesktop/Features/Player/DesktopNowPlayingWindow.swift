@@ -194,12 +194,17 @@ struct DesktopNowPlayingWindow: View {
     }
 
     private var playerChrome: some View {
-        DesktopNowPlayingPageSwitcher(page: pageSelection)
-            .frame(
-                maxWidth: .infinity,
-                maxHeight: .infinity,
-                alignment: .bottomTrailing
-            )
+        HStack(alignment: .center, spacing: 8) {
+            if model.player.isKaraokeAvailableForCurrentSong {
+                DesktopNowPlayingKaraokeControl()
+            }
+            DesktopNowPlayingPageSwitcher(page: pageSelection)
+        }
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity,
+            alignment: .bottomTrailing
+        )
         .allowsHitTesting(true)
     }
 

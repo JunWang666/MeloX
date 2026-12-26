@@ -51,6 +51,7 @@ final class AudioPlaybackEngine {
     }
     var onOutputRouteChanged: (() -> Void)?
     var onOutputDeviceDisconnected: (() -> Void)?
+    var onVocalStatusChanged: ((KaraokeVocalStatus) -> Void)?
 
     private(set) var state: AudioPlaybackState = .idle
     private let autoMixController: AutoMixDeckTransitionController
@@ -177,6 +178,9 @@ final class AudioPlaybackEngine {
     func setEqualizerConfiguration(_ configuration: AudioEqualizerConfiguration) {
         for deck in decks { deck.setEqualizerConfiguration(configuration) }
     }
+    func setVocalAttenuation(isEnabled: Bool, vocalLevel: Float) {
+        autoMixController.setVocalAttenuation(isEnabled: isEnabled, vocalLevel: vocalLevel)
+    }
     #if os(macOS)
     func setSpatialAudioMode(_ mode: SpatialAudioMode) {
         spatialAudioMode = mode
@@ -229,6 +233,9 @@ final class AudioPlaybackEngine {
         }
         autoMixController.onPreparationFailed = { [weak self] identifier, error in
             self?.onAutoMixPreparationFailed?(identifier, error)
+        }
+        autoMixController.onVocalStatusChanged = { [weak self] status in
+            self?.onVocalStatusChanged?(status)
         }
     }
 

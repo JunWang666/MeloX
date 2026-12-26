@@ -2269,3 +2269,9 @@
 "ui.desktop.artist.all_albums" = "All Albums";
 "ui.desktop.artist.all_songs" = "All Songs";
 "ui.desktop.artist.catalog_empty" = "No releases available";
+"ui.karaoke.title" = "Sing";
+"ui.karaoke.vocal_level" = "Vocal Level";
+"ui.karaoke.enable" = "Enable Sing";
+"ui.karaoke.disable" = "Disable Sing";
+"ui.karaoke.preparing" = "Separating Vocals…";
+"ui.karaoke.unavailable" = "Sing Unavailable for This Audio";

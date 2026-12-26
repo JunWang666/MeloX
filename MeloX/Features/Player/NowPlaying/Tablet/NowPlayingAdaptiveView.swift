@@ -86,6 +86,13 @@ struct NowPlayingAdaptiveView: View {
             .axisBehavior(.verticalPreferred)
         }
 
+        if !song.isPodcastProgram {
+            ToolbarItem(placement: .bottomBar) {
+                NowPlayingKaraokeControl(usesGlassSurface: true)
+            }
+            .axisBehavior(.verticalPreferred)
+        }
+
         if page == .lyrics {
             if lyrics.contains(where: { $0.hasTranslation || $0.hasRomanization }) {
                 ToolbarItem(placement: .bottomBar) {

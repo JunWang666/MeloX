@@ -108,6 +108,10 @@ struct NowPlayingTabletView: View {
                         AudioRoutePicker().frame(width: 44, height: 44)
                     }
 
+                    if !song.isPodcastProgram {
+                        NowPlayingKaraokeControl(usesGlassSurface: true)
+                    }
+
                     if page == .lyrics {
                         if lyrics.contains(where: { $0.hasTranslation || $0.hasRomanization }) {
                             NowPlayingLyricsLanguageButton(

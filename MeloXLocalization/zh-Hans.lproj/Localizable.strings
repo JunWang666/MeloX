@@ -2269,3 +2269,9 @@
 "ui.desktop.artist.all_albums" = "全部专辑";
 "ui.desktop.artist.all_songs" = "全部歌曲";
 "ui.desktop.artist.catalog_empty" = "暂无可显示的作品";
+"ui.karaoke.title" = "K 歌模式";
+"ui.karaoke.vocal_level" = "人声强度";
+"ui.karaoke.enable" = "开启 K 歌模式";
+"ui.karaoke.disable" = "关闭 K 歌模式";
+"ui.karaoke.preparing" = "正在分离人声…";
+"ui.karaoke.unavailable" = "当前音频不支持 K 歌模式";

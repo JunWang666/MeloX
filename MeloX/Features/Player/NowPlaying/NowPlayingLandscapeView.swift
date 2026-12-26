@@ -122,8 +122,14 @@ struct NowPlayingLandscapeView: View {
 
     private var pageSelector: some View {
         ZStack {
-            NowPlayingPageSelector(page: $page)
-                .opacity(hidesLyricsControls ? 0 : 1)
+                    NowPlayingPageSelector(page: $page)
+                        .overlay(alignment: .trailing) {
+                            if !song.isPodcastProgram {
+                                NowPlayingKaraokeControl()
+                                    .padding(.trailing, 84)
+                            }
+                        }
+                        .opacity(hidesLyricsControls ? 0 : 1)
                 .allowsHitTesting(!hidesLyricsControls)
                 .accessibilityHidden(hidesLyricsControls)
 
