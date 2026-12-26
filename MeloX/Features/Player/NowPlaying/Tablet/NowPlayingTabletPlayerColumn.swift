@@ -27,7 +27,7 @@ struct NowPlayingTabletPlayerColumn: View {
             NowPlayingTabletMetadata(song: song)
                 .padding(.top, layout.metadataTopInset)
 
-            NowPlayingProgressControl(song: song)
+            NowPlayingProgressControl(song: song, showsQualityMenu: false)
                 .padding(.top, 23 * layout.elementScale)
 
             NowPlayingTransportControls(presentation: .tablet)

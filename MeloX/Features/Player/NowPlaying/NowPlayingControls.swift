@@ -7,6 +7,7 @@ struct NowPlayingProgressControl: View {
     @Environment(PlayerStore.self) private var player
 
     let song: Song
+    var showsQualityMenu = true
 
     var body: some View {
         VStack(spacing: 2) {
@@ -37,7 +38,7 @@ struct NowPlayingProgressControl: View {
                 Group {
                     if player.isAutoMixTransitioning {
                         NowPlayingAutoMixStatus()
-                    } else {
+                    } else if showsQualityMenu {
                         NowPlayingQualityMenu()
                     }
                 }
@@ -131,11 +132,42 @@ private struct NowPlayingAutoMixStatus: View {
 }
 
 private struct NowPlayingQualityMenu: View {
+    enum Style {
+        case compactBadge
+        case transportButton
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(PlayerStore.self) private var player
     @Environment(AppSettings.self) private var settings
     @Environment(NeteaseAPI.self) private var api
 
+    var style: Style = .compactBadge
+
+    @State private var selectionBounceToken = 0
+
     var body: some View {
+        switch style {
+        case .compactBadge:
+            menuContent
+                .tint(.white)
+                .accessibilityLabel("ui.player.playback_quality")
+                .accessibilityValue(displayedQualityTitle)
+                .accessibilityHint("ui.player.quality_hint")
+        case .transportButton:
+            menuContent
+                .buttonStyle(.glass(.clear))
+                .buttonBorderShape(.circle)
+                .controlSize(.regular)
+                .menuOrder(.fixed)
+                .accessibilityLabel("ui.player.playback_quality")
+                .accessibilityValue(displayedQualityTitle)
+                .accessibilityHint("ui.player.quality_hint")
+                .accessibilityIdentifier("tablet-player-quality")
+        }
+    }
+
+    private var menuContent: some View {
         Menu {
             if player.availablePlaybackQualities.isEmpty {
                 Text("ui.player.loading_quality")
@@ -147,23 +179,35 @@ private struct NowPlayingQualityMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            switch style {
+            case .compactBadge:
+                HStack(spacing: 5) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(displayedQualityTitle)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    .white.opacity(0.12),
+                    in: .rect(cornerRadius: 7)
+                )
+                .contentShape(.rect)
+            case .transportButton:
                 Image(systemName: "waveform")
-                    .font(.system(size: 9, weight: .semibold))
-                Text(displayedQualityTitle)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(
+                        player.effectivePlaybackQuality != nil
+                            ? .white.opacity(0.88)
+                            : .white.opacity(0.58)
+                    )
+                    .symbolEffect(
+                        .bounce,
+                        value: accessibilityReduceMotion ? 0 : selectionBounceToken
+                    )
+                    .frame(width: 24, height: 24)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                .white.opacity(0.12),
-                in: .rect(cornerRadius: 7)
-            )
-            .contentShape(.rect)
         }
-        .tint(.white)
-        .accessibilityLabel("ui.player.playback_quality")
-        .accessibilityValue(displayedQualityTitle)
-        .accessibilityHint("ui.player.quality_hint")
     }
 
     private var displayedQualityTitle: String {
@@ -177,7 +221,14 @@ private struct NowPlayingQualityMenu: View {
                     ? settings.cellularQuality
                     : settings.quality
             },
-            set: { player.selectPlaybackQuality($0) }
+            set: { quality in
+                player.selectPlaybackQuality(quality)
+                selectionBounceToken += 1
+                player.presentModeToast(
+                    systemImage: "waveform",
+                    title: quality.title
+                )
+            }
         )
     }
 }
@@ -285,9 +336,7 @@ struct NowPlayingTransportControls: View {
             Spacer(minLength: isTablet ? 0 : nil)
 
             if isTablet {
-                Color.clear
-                    .frame(width: 44, height: 44)
-                    .accessibilityHidden(true)
+                NowPlayingQualityMenu(style: .transportButton)
             }
         }
         .frame(height: isTablet ? 52 : 82)
