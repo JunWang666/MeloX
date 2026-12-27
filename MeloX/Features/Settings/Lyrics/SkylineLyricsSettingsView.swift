@@ -4,16 +4,35 @@ struct SkylineLyricsSettingsView: View {
     @Environment(AppSettings.self) private var settings
 
     @State private var showsResetConfirmation = false
+    @State private var showsFoliaResetConfirmation = false
 
     var body: some View {
+        @Bindable var settings = settings
         @Bindable var preferences = settings.skylineLyrics
 
         Form {
             Section {
-                Toggle("ui.settings.skyline.keep_screen_awake", isOn: $preferences.keepsScreenAwake)
+                Picker("ui.fullscreen_lyrics.style", selection: $settings.fullScreenLyricsStyle) {
+                    ForEach(FullScreenLyricsStyle.allCases) { style in
+                        Label(style.title, systemImage: style.systemImage)
+                            .tag(style)
+                    }
+                }
             } footer: {
-                Text("ui.settings.skyline.keep_screen_awake.footer")
+                Text(settings.fullScreenLyricsStyle.description)
             }
+
+            if settings.fullScreenLyricsStyle == .folia {
+                FoliaSettingsFormContent(
+                    preferences: settings.foliaLyrics,
+                    onReset: { showsFoliaResetConfirmation = true }
+                )
+            } else {
+                Section {
+                    Toggle("ui.settings.skyline.keep_screen_awake", isOn: $preferences.keepsScreenAwake)
+                } footer: {
+                    Text("ui.settings.skyline.keep_screen_awake.footer")
+                }
 
             Section {
                 valueSlider(
@@ -150,17 +169,23 @@ struct SkylineLyricsSettingsView: View {
                 Text("ui.settings.skyline.ambient_motion.footer")
             }
 
-            Section {
-                Button("ui.settings.skyline.reset", role: .destructive) {
-                    showsResetConfirmation = true
+                Section {
+                    Button("ui.settings.skyline.reset", role: .destructive) {
+                        showsResetConfirmation = true
+                    }
                 }
             }
         }
-        .navigationTitle("ui.settings.skyline.title")
+        .navigationTitle("ui.fullscreen_lyrics.title")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("ui.settings.skyline.reset.confirmation", isPresented: $showsResetConfirmation) {
             Button("ui.common.restore_defaults", role: .destructive) {
                 preferences.reset()
+            }
+        }
+        .confirmationDialog("ui.folia.settings.reset.confirmation", isPresented: $showsFoliaResetConfirmation) {
+            Button("ui.common.restore_defaults", role: .destructive) {
+                settings.foliaLyrics.reset()
             }
         }
     }

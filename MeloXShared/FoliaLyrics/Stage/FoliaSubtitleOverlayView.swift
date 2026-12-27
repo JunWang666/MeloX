@@ -1,0 +1,75 @@
+import SwiftUI
+
+/// Bottom subtitle overlay modeled on folia-major's `VisualizerSubtitleOverlay.tsx`:
+/// displays active translation (and romanization) or previews upcoming 1–2 lines
+/// with subtle blur and a soft dark radial glow halo behind the text.
+struct FoliaSubtitleOverlayView: View {
+    let runtime: FoliaRuntimeState
+    let palette: FoliaThemePalette
+    let showsTranslation: Bool
+    let showsUpcoming: Bool
+    let showsGlowBackdrop: Bool
+    let prefersSerif: Bool
+    let fontScale: Double
+    let reduceMotion: Bool
+
+    var body: some View {
+        let primaryLine = runtime.activeLine ?? runtime.recentCompletedLine
+        let translation = showsTranslation ? primaryLine?.translation : nil
+        let romanization = showsTranslation ? primaryLine?.romanization : nil
+        let hasSecondary = (translation?.isEmpty == false) || (romanization?.isEmpty == false)
+        let upcoming = showsUpcoming && !hasSecondary ? runtime.upcomingLines.prefix(2).map(\.text) : []
+
+        if hasSecondary || !upcoming.isEmpty {
+            VStack(spacing: 5) {
+                if let romanization, !romanization.isEmpty, romanization != primaryLine?.text {
+                    Text(verbatim: romanization)
+                        .font(FoliaTypography.font(size: 13 * CGFloat(fontScale), weight: .regular, serif: prefersSerif))
+                        .foregroundStyle(palette.secondaryTextColor.opacity(0.66))
+                        .lineLimit(1)
+                }
+
+                if let translation, !translation.isEmpty, translation != primaryLine?.text {
+                    Text(verbatim: translation)
+                        .font(FoliaTypography.font(size: 17 * CGFloat(fontScale), weight: .medium, serif: prefersSerif))
+                        .foregroundStyle(palette.secondaryTextColor.opacity(0.92))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
+                } else if !upcoming.isEmpty {
+                    ForEach(Array(upcoming.enumerated()), id: \.offset) { idx, text in
+                        Text(verbatim: text)
+                            .font(FoliaTypography.font(size: (idx == 0 ? 15 : 13) * CGFloat(fontScale), weight: .regular, serif: prefersSerif))
+                            .foregroundStyle(palette.secondaryTextColor.opacity(idx == 0 ? 0.54 : 0.30))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .background {
+                if showsGlowBackdrop {
+                    EllipticalGradient(
+                        colors: [
+                            palette.backgroundColor.opacity(0.72),
+                            palette.backgroundColor.opacity(0.38),
+                            .clear,
+                        ],
+                        center: .center,
+                        startRadiusFraction: 0.05,
+                        endRadiusFraction: 0.95
+                    )
+                    .padding(.horizontal, -38)
+                    .padding(.vertical, -20)
+                    .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: 760)
+            .padding(.horizontal, 24)
+            .id(primaryLine?.id ?? upcoming.first ?? "empty")
+            .transition(.opacity.combined(with: .offset(y: 6)))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: primaryLine?.id)
+            .allowsHitTesting(false)
+        }
+    }
+}

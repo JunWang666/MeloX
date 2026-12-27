@@ -134,6 +134,7 @@ struct NowPlayingPlaybackModeMenu: View {
     enum Style {
         case iconOnly
         case labeledPill
+        case compactCard
     }
 
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -162,7 +163,7 @@ struct NowPlayingPlaybackModeMenu: View {
         case .repeatAll, .repeatOne, .shuffle:
             .red
         case .sequential:
-            .white.opacity(style == .labeledPill ? 0.86 : 0.58)
+            .white.opacity(style == .iconOnly ? 0.58 : 0.86)
         }
     }
 
@@ -197,7 +198,7 @@ struct NowPlayingPlaybackModeMenu: View {
     }
 
     var body: some View {
-        Menu {
+        let menu = Menu {
             Picker("ui.player.playback_mode", selection: standardModeSelection) {
                 ForEach(standardModes) { mode in
                     Label(mode.title, systemImage: mode.systemImage)
@@ -226,9 +227,6 @@ struct NowPlayingPlaybackModeMenu: View {
         } label: {
             menuLabel
         }
-        .buttonStyle(.glass(.clear))
-        .buttonBorderShape(style == .iconOnly ? .circle : .capsule)
-        .controlSize(.regular)
         .menuOrder(.fixed)
         .onChange(of: player.activePlaybackMode) {
             iconBounceToken += 1
@@ -240,6 +238,16 @@ struct NowPlayingPlaybackModeMenu: View {
                 ? "tablet-player-playback-mode"
                 : "queue-mode-menu"
         )
+
+        if style == .compactCard {
+            menu
+                .tint(.white)
+        } else {
+            menu
+                .buttonStyle(.glass(.clear))
+                .buttonBorderShape(style == .iconOnly ? .circle : .capsule)
+                .controlSize(.regular)
+        }
     }
 
     @ViewBuilder
@@ -261,12 +269,31 @@ struct NowPlayingPlaybackModeMenu: View {
             }
             .padding(.horizontal, 4)
             .frame(minHeight: 24)
+        case .compactCard:
+            HStack(spacing: 5) {
+                modeIcon
+                Text(currentMode.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(.white.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
         }
     }
 
     @ViewBuilder
     private var modeIcon: some View {
-        let iconSize: CGFloat = style == .labeledPill ? 15 : 16
+        let iconSize: CGFloat = switch style {
+        case .iconOnly: 16
+        case .labeledPill: 15
+        case .compactCard: 13
+        }
         if player.isStartingHeartMode {
             Image(systemName: "heart.fill")
                 .font(.system(size: iconSize, weight: .semibold))

@@ -184,6 +184,7 @@ final class AppSettings {
         static let playerBackgroundSaturation = "playerBackgroundSaturation"
         static let shrinksPausedArtwork = "shrinksPausedArtwork"
         static let lyricsStyle = "lyricsStyle"
+        static let fullScreenLyricsStyle = "fullScreenLyricsStyle"
         static let lyricsInterludeCountdownEnabled =
             "lyricsInterludeCountdownEnabled"
         static let appleMusicLyricsInterfaceAutoHideDelay =
@@ -772,8 +773,14 @@ final class AppSettings {
         didSet { defaults.set(usesMelismaRenderer, forKey: "lyrics.useMelisma") }
     }
 
+    static let defaultFullScreenLyricsStyle: FullScreenLyricsStyle = .folia
+
     var lyricsStyle: LyricsStyle {
         didSet { defaults.set(lyricsStyle.rawValue, forKey: Key.lyricsStyle) }
+    }
+
+    var fullScreenLyricsStyle: FullScreenLyricsStyle {
+        didSet { defaults.set(fullScreenLyricsStyle.rawValue, forKey: Key.fullScreenLyricsStyle) }
     }
 
     var lyricsInterludeCountdownEnabled: Bool {
@@ -1315,6 +1322,7 @@ final class AppSettings {
 
     let skylineLyrics: SkylineLyricsPreferences
     let textPV: TextPVPreferences
+    let foliaLyrics: FoliaLyricsPreferences
     let appleMusicLyrics: AppleMusicLyricsPreferences
     let equalizer: AudioEqualizerPreferences
     let autoMix: AutoMixPreferences
@@ -1330,6 +1338,7 @@ final class AppSettings {
         self.defaults = defaults
         skylineLyrics = SkylineLyricsPreferences(defaults: defaults)
         textPV = TextPVPreferences(defaults: defaults)
+        foliaLyrics = FoliaLyricsPreferences(defaults: defaults)
         appleMusicLyrics = AppleMusicLyricsPreferences(defaults: defaults)
         equalizer = AudioEqualizerPreferences(defaults: defaults)
         autoMix = AutoMixPreferences(defaults: defaults)
@@ -1514,6 +1523,9 @@ final class AppSettings {
         default:
             lyricsStyle = LyricsStyle(rawValue: storedLyricsStyle) ?? .appleMusic
         }
+        fullScreenLyricsStyle = FullScreenLyricsStyle(
+            rawValue: defaults.string(forKey: Key.fullScreenLyricsStyle) ?? ""
+        ) ?? Self.defaultFullScreenLyricsStyle
         lyricsInterludeCountdownEnabled = defaults.object(
             forKey: Key.lyricsInterludeCountdownEnabled
         ) as? Bool ?? Self.defaultLyricsInterludeCountdownEnabled
@@ -2108,6 +2120,7 @@ final class AppSettings {
         shrinksPausedArtwork = true
         usesMelismaRenderer = true
         lyricsStyle = .appleMusic
+        fullScreenLyricsStyle = Self.defaultFullScreenLyricsStyle
         lyricsInterludeCountdownEnabled =
             Self.defaultLyricsInterludeCountdownEnabled
         appleMusicLyricsInterfaceAutoHideDelay =
@@ -2186,6 +2199,7 @@ final class AppSettings {
         lyricsAdvanceTimeAppliesToWordByWord = false
         lyricsRefreshRate = .defaultValue
         textPV.reset()
+        foliaLyrics.reset()
         appleMusicLyrics.reset()
         floatingLyrics.reset()
         lyricsNotifications.reset()

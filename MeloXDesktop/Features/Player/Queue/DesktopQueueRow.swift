@@ -68,7 +68,7 @@ struct DesktopQueueRow: View {
 
     private var menuColor: Color {
         switch presentation {
-        case .nowPlaying:
+        case .nowPlaying, .foliaCard:
             isHovered ? .red : .white.opacity(0.68)
         case .inspector, .miniPlayer:
             .primary

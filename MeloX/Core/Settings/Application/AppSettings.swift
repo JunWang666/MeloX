@@ -182,6 +182,7 @@ final class AppSettings {
         static let playerBackgroundSaturation = "playerBackgroundSaturation"
         static let shrinksPausedArtwork = "shrinksPausedArtwork"
         static let lyricsStyle = "lyricsStyle"
+        static let fullScreenLyricsStyle = "fullScreenLyricsStyle"
         static let appleMusicLyricsInterfaceAutoHideDelay =
             "appleMusicLyricsInterfaceAutoHideDelay"
         static let appleMusicLyricsScrollHideThreshold =
@@ -681,8 +682,14 @@ final class AppSettings {
         didSet { defaults.set(usesMelismaRenderer, forKey: "lyrics.useMelisma") }
     }
 
+    static let defaultFullScreenLyricsStyle: FullScreenLyricsStyle = .folia
+
     var lyricsStyle: LyricsStyle {
         didSet { defaults.set(lyricsStyle.rawValue, forKey: Key.lyricsStyle) }
+    }
+
+    var fullScreenLyricsStyle: FullScreenLyricsStyle {
+        didSet { defaults.set(fullScreenLyricsStyle.rawValue, forKey: Key.fullScreenLyricsStyle) }
     }
 
     var appleMusicLyricsInterfaceAutoHideDelay: Double {
@@ -1221,6 +1228,7 @@ final class AppSettings {
     let appleMusicLyrics: AppleMusicLyricsPreferences
     let lyricsInterlude: LyricsInterludePreferences
     let textPV: TextPVPreferences
+    let foliaLyrics: FoliaLyricsPreferences
     let equalizer: AudioEqualizerPreferences
     let autoMix: AutoMixPreferences
     let floatingLyrics: FloatingLyricsPreferences
@@ -1237,6 +1245,7 @@ final class AppSettings {
         appleMusicLyrics = AppleMusicLyricsPreferences(defaults: defaults)
         lyricsInterlude = LyricsInterludePreferences(defaults: defaults)
         textPV = TextPVPreferences(defaults: defaults)
+        foliaLyrics = FoliaLyricsPreferences(defaults: defaults)
         equalizer = AudioEqualizerPreferences(defaults: defaults)
         autoMix = AutoMixPreferences(defaults: defaults)
         floatingLyrics = FloatingLyricsPreferences(defaults: defaults)
@@ -1390,6 +1399,9 @@ final class AppSettings {
         default:
             lyricsStyle = LyricsStyle(rawValue: storedLyricsStyle) ?? .appleMusic
         }
+        fullScreenLyricsStyle = FullScreenLyricsStyle(
+            rawValue: defaults.string(forKey: Key.fullScreenLyricsStyle) ?? ""
+        ) ?? Self.defaultFullScreenLyricsStyle
         let storedAppleMusicInterfaceAutoHideDelay = defaults.object(
             forKey: Key.appleMusicLyricsInterfaceAutoHideDelay
         ) as? Double ?? Self.defaultAppleMusicLyricsInterfaceAutoHideDelay
@@ -1863,6 +1875,7 @@ final class AppSettings {
         shrinksPausedArtwork = true
         usesMelismaRenderer = true
         lyricsStyle = .appleMusic
+        fullScreenLyricsStyle = Self.defaultFullScreenLyricsStyle
         lyricsInterlude.reset()
         appleMusicLyricsInterfaceAutoHideDelay =
             Self.defaultAppleMusicLyricsInterfaceAutoHideDelay
@@ -1940,6 +1953,7 @@ final class AppSettings {
         lyricsAdvanceTimeAppliesToWordByWord = false
         lyricsRefreshRate = .defaultValue
         textPV.reset()
+        foliaLyrics.reset()
         floatingLyrics.reset()
         lyricsNotifications.reset()
         playerScreenAwakeMode = .lyrics

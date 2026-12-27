@@ -166,7 +166,7 @@ final class DesktopAppModel {
     }
 
     private static func normalizeDesktopSettings(_ settings: AppSettings) {
-        // The desktop target currently ships the Apple Music lyric renderer.
+        // The desktop target ships the Apple Music inline lyric renderer.
         // Do not retain mobile-only renderer selections that the Mac cannot show.
         if settings.lyricsStyle != .appleMusic {
             settings.lyricsStyle = .appleMusic

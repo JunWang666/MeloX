@@ -110,7 +110,7 @@ struct NowPlayingAdaptiveView: View {
                         Label(
                             settings.lyricsStyle == .textPV
                                 ? L10n.string("ui.settings.lyrics.style.text_pv")
-                                : L10n.string("ui.settings.skyline.title"),
+                                : L10n.string("ui.fullscreen_lyrics.title"),
                             systemImage: "arrow.up.left.and.arrow.down.right"
                         )
                     }

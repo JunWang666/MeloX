@@ -10,7 +10,6 @@ struct DesktopLyricsAppearanceSettingsView: View {
         ScrollView {
             Form {
                 Section("ui.settings.lyrics.appearance.section.typography") {
-                    LabeledContent("ui.settings.lyrics.appearance.style", value: LyricsStyle.appleMusic.title)
                     Toggle(isOn: $settings.usesMelismaRenderer) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: "MelismaKit")
@@ -193,6 +192,8 @@ struct DesktopLyricsAppearanceSettingsView: View {
                         }
                     }
                 }
+
+                FoliaSettingsFormContent(preferences: settings.foliaLyrics)
             }
             .formStyle(.columns)
             .padding()

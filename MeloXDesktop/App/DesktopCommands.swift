@@ -69,6 +69,12 @@ private struct DesktopPlaybackCommands: Commands {
             Button("ui.desktop.commands.show_queue") { model.ui.toggleInspector(.queue) }
                 .keyboardShortcut("q", modifiers: [.command, .shift])
             Button("ui.player.now_playing") { model.ui.isNowPlayingPresented = true }
+            Button("ui.folia.enter_fullscreen") {
+                model.ui.isNowPlayingPresented = true
+                model.ui.isFoliaFullScreenPresented = true
+            }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(model.player.currentSong == nil || model.player.currentSong?.isPodcastProgram == true)
             Button("ui.desktop.mini_player") { openWindow(id: "mini-player") }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             Button("ui.floating_lyrics.title") {

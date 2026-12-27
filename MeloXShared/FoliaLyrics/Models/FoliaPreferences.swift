@@ -1,0 +1,164 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class FoliaLyricsPreferences {
+    static let defaultMode: FoliaMode = .luminous
+    static let defaultBackgroundStyle: FoliaBackgroundStyle = .latent
+    static let defaultAnimationIntensity: FoliaAnimationIntensity = .normal
+    static let defaultFontScale: Double = 1.0
+    static let fontScaleRange: ClosedRange<Double> = 0.75...1.45
+    static let defaultGlowIntensity: Double = 1.0
+    static let glowIntensityRange: ClosedRange<Double> = 0.0...1.8
+    static let defaultCladdaghTiltDegrees: Double = 42.0
+    static let claddaghTiltRange: ClosedRange<Double> = 20.0...65.0
+
+    private enum Key {
+        static let mode = "foliaLyrics.mode"
+        static let backgroundStyle = "foliaLyrics.backgroundStyle"
+        static let animationIntensity = "foliaLyrics.animationIntensity"
+        static let fontScale = "foliaLyrics.fontScale"
+        static let glowIntensity = "foliaLyrics.glowIntensity"
+        static let showsGeometricParticles = "foliaLyrics.showsGeometricParticles"
+        static let showsTranslationSubtitle = "foliaLyrics.showsTranslationSubtitle"
+        static let showsUpcomingSubtitle = "foliaLyrics.showsUpcomingSubtitle"
+        static let showsSubtitleGlowBackdrop = "foliaLyrics.showsSubtitleGlowBackdrop"
+        static let keepsScreenAwake = "foliaLyrics.keepsScreenAwake"
+        static let prefersSerifTypography = "foliaLyrics.prefersSerifTypography"
+        static let luminousEnableWordRotation = "foliaLyrics.luminousEnableWordRotation"
+        static let partitaShowsGuideLines = "foliaLyrics.partitaShowsGuideLines"
+        static let pendoloShowsClockworkDecor = "foliaLyrics.pendoloShowsClockworkDecor"
+        static let pendoloShowsCoverInDial = "foliaLyrics.pendoloShowsCoverInDial"
+        static let claddaghEllipseTiltDegrees = "foliaLyrics.claddaghEllipseTiltDegrees"
+        static let dioramaShowsWaterReflection = "foliaLyrics.dioramaShowsWaterReflection"
+        static let dioramaShowsParticleField = "foliaLyrics.dioramaShowsParticleField"
+    }
+
+    var mode: FoliaMode {
+        didSet { defaults.set(mode.rawValue, forKey: Key.mode) }
+    }
+
+    var backgroundStyle: FoliaBackgroundStyle {
+        didSet { defaults.set(backgroundStyle.rawValue, forKey: Key.backgroundStyle) }
+    }
+
+    var animationIntensity: FoliaAnimationIntensity {
+        didSet { defaults.set(animationIntensity.rawValue, forKey: Key.animationIntensity) }
+    }
+
+    var fontScale: Double {
+        didSet { defaults.set(fontScale, forKey: Key.fontScale) }
+    }
+
+    var glowIntensity: Double {
+        didSet { defaults.set(glowIntensity, forKey: Key.glowIntensity) }
+    }
+
+    var showsGeometricParticles: Bool {
+        didSet { defaults.set(showsGeometricParticles, forKey: Key.showsGeometricParticles) }
+    }
+
+    var showsTranslationSubtitle: Bool {
+        didSet { defaults.set(showsTranslationSubtitle, forKey: Key.showsTranslationSubtitle) }
+    }
+
+    var showsUpcomingSubtitle: Bool {
+        didSet { defaults.set(showsUpcomingSubtitle, forKey: Key.showsUpcomingSubtitle) }
+    }
+
+    var showsSubtitleGlowBackdrop: Bool {
+        didSet { defaults.set(showsSubtitleGlowBackdrop, forKey: Key.showsSubtitleGlowBackdrop) }
+    }
+
+    var keepsScreenAwake: Bool {
+        didSet { defaults.set(keepsScreenAwake, forKey: Key.keepsScreenAwake) }
+    }
+
+    var prefersSerifTypography: Bool {
+        didSet { defaults.set(prefersSerifTypography, forKey: Key.prefersSerifTypography) }
+    }
+
+    var luminousEnableWordRotation: Bool {
+        didSet { defaults.set(luminousEnableWordRotation, forKey: Key.luminousEnableWordRotation) }
+    }
+
+    var partitaShowsGuideLines: Bool {
+        didSet { defaults.set(partitaShowsGuideLines, forKey: Key.partitaShowsGuideLines) }
+    }
+
+    var pendoloShowsClockworkDecor: Bool {
+        didSet { defaults.set(pendoloShowsClockworkDecor, forKey: Key.pendoloShowsClockworkDecor) }
+    }
+
+    var pendoloShowsCoverInDial: Bool {
+        didSet { defaults.set(pendoloShowsCoverInDial, forKey: Key.pendoloShowsCoverInDial) }
+    }
+
+    var claddaghEllipseTiltDegrees: Double {
+        didSet { defaults.set(claddaghEllipseTiltDegrees, forKey: Key.claddaghEllipseTiltDegrees) }
+    }
+
+    var dioramaShowsWaterReflection: Bool {
+        didSet { defaults.set(dioramaShowsWaterReflection, forKey: Key.dioramaShowsWaterReflection) }
+    }
+
+    var dioramaShowsParticleField: Bool {
+        didSet { defaults.set(dioramaShowsParticleField, forKey: Key.dioramaShowsParticleField) }
+    }
+
+    @ObservationIgnored
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        mode = FoliaMode(rawValue: defaults.string(forKey: Key.mode) ?? "") ?? Self.defaultMode
+        backgroundStyle = FoliaBackgroundStyle(rawValue: defaults.string(forKey: Key.backgroundStyle) ?? "") ?? Self.defaultBackgroundStyle
+        animationIntensity = FoliaAnimationIntensity(rawValue: defaults.string(forKey: Key.animationIntensity) ?? "") ?? Self.defaultAnimationIntensity
+        fontScale = FoliaDeterministicRandom.clamped(
+            defaults.object(forKey: Key.fontScale) as? Double ?? Self.defaultFontScale,
+            to: Self.fontScaleRange
+        )
+        glowIntensity = FoliaDeterministicRandom.clamped(
+            defaults.object(forKey: Key.glowIntensity) as? Double ?? Self.defaultGlowIntensity,
+            to: Self.glowIntensityRange
+        )
+        showsGeometricParticles = defaults.object(forKey: Key.showsGeometricParticles) as? Bool ?? true
+        showsTranslationSubtitle = defaults.object(forKey: Key.showsTranslationSubtitle) as? Bool ?? true
+        showsUpcomingSubtitle = defaults.object(forKey: Key.showsUpcomingSubtitle) as? Bool ?? true
+        showsSubtitleGlowBackdrop = defaults.object(forKey: Key.showsSubtitleGlowBackdrop) as? Bool ?? true
+        keepsScreenAwake = defaults.object(forKey: Key.keepsScreenAwake) as? Bool ?? true
+        prefersSerifTypography = defaults.object(forKey: Key.prefersSerifTypography) as? Bool ?? false
+        luminousEnableWordRotation = defaults.object(forKey: Key.luminousEnableWordRotation) as? Bool ?? true
+        partitaShowsGuideLines = defaults.object(forKey: Key.partitaShowsGuideLines) as? Bool ?? true
+        pendoloShowsClockworkDecor = defaults.object(forKey: Key.pendoloShowsClockworkDecor) as? Bool ?? true
+        pendoloShowsCoverInDial = defaults.object(forKey: Key.pendoloShowsCoverInDial) as? Bool ?? true
+        claddaghEllipseTiltDegrees = FoliaDeterministicRandom.clamped(
+            defaults.object(forKey: Key.claddaghEllipseTiltDegrees) as? Double ?? Self.defaultCladdaghTiltDegrees,
+            to: Self.claddaghTiltRange
+        )
+        dioramaShowsWaterReflection = defaults.object(forKey: Key.dioramaShowsWaterReflection) as? Bool ?? true
+        dioramaShowsParticleField = defaults.object(forKey: Key.dioramaShowsParticleField) as? Bool ?? true
+    }
+
+    func reset() {
+        mode = Self.defaultMode
+        backgroundStyle = Self.defaultBackgroundStyle
+        animationIntensity = Self.defaultAnimationIntensity
+        fontScale = Self.defaultFontScale
+        glowIntensity = Self.defaultGlowIntensity
+        showsGeometricParticles = true
+        showsTranslationSubtitle = true
+        showsUpcomingSubtitle = true
+        showsSubtitleGlowBackdrop = true
+        keepsScreenAwake = true
+        prefersSerifTypography = false
+        luminousEnableWordRotation = true
+        partitaShowsGuideLines = true
+        pendoloShowsClockworkDecor = true
+        pendoloShowsCoverInDial = true
+        claddaghEllipseTiltDegrees = Self.defaultCladdaghTiltDegrees
+        dioramaShowsWaterReflection = true
+        dioramaShowsParticleField = true
+    }
+}

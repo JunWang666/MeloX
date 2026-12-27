@@ -241,7 +241,9 @@ struct NowPlayingView: View {
             await presentLyricsEntrance()
         }
         .onChange(of: page) { _, newPage in
-            showsFullScreenLyrics = false
+            if newPage != .lyrics {
+                showsFullScreenLyrics = false
+            }
             if newPage == .lyrics,
                settings.lyricsStyle == .appleMusic {
                 registerAppleMusicControlsActivity()
@@ -321,10 +323,13 @@ struct NowPlayingView: View {
             songID: player.currentSong?.id,
             isPlaybackReady: !player.isLoading,
             isEnabled:
-                settings.playerBackgroundStyle
-                    == .flowingLight
-                    && settings
-                        .playerBackgroundBeatEffectsEnabled
+                (
+                    (settings.playerBackgroundStyle == .flowingLight
+                        && settings.playerBackgroundBeatEffectsEnabled)
+                    || (settings.fullScreenLyricsStyle == .folia
+                        && page == .lyrics
+                        && (showsFullScreenLyrics || !usesExpandedLayout))
+                )
                     && player.currentSong?.isPodcastProgram != true
         )
     }
@@ -383,12 +388,30 @@ struct NowPlayingView: View {
                 onDismiss: { showsFullScreenLyrics = false },
                 onToggleInterface: toggleLyricsControls
             )
+        } else if settings.fullScreenLyricsStyle == .folia {
+            FoliaFullScreenPlayerView(
+                song: song,
+                lyrics: lyrics,
+                errorMessage: lyricError,
+                onSwitchToSkyline: {
+                    withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.35)) {
+                        settings.fullScreenLyricsStyle = .skyline
+                    }
+                },
+                onDismiss: { showsFullScreenLyrics = false }
+            )
         } else {
             SkylineLyricsView(
                 artworkURL: song.album?.artworkURL,
                 lyrics: lyrics,
                 errorMessage: lyricError,
                 highlightedLyricID: highlightedLyricID,
+                onSelectFoliaMode: { mode in
+                    settings.foliaLyrics.mode = mode
+                    withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.35)) {
+                        settings.fullScreenLyricsStyle = .folia
+                    }
+                },
                 onExit: { showsFullScreenLyrics = false }
             )
         }
@@ -503,7 +526,11 @@ struct NowPlayingView: View {
     }
 
     private var usesMonochromeLyricsBackground: Bool {
-        page == .lyrics && settings.lyricsStyle.usesMonochromePlayerBackground
+        (page == .lyrics && settings.lyricsStyle.usesMonochromePlayerBackground)
+            || (showsFullScreenLyrics
+                && page == .lyrics
+                && settings.lyricsStyle != .textPV
+                && settings.fullScreenLyricsStyle == .folia)
     }
 
     private var dismissalHandle: some View {

@@ -9,6 +9,7 @@ struct NowPlayingQueuePage: View {
     let isActive: Bool
     let usesArtworkTransition: Bool
     let showsSongHeader: Bool
+    let isCompactCard: Bool
     let onSongHeaderHiddenChange: (Bool) -> Void
     let onSongHeaderOffsetChange: (CGFloat) -> Void
 
@@ -27,6 +28,7 @@ struct NowPlayingQueuePage: View {
         isActive: Bool = true,
         usesArtworkTransition: Bool = true,
         showsSongHeader: Bool = true,
+        isCompactCard: Bool = false,
         onSongHeaderHiddenChange:
             @escaping (Bool) -> Void = { _ in },
         onSongHeaderOffsetChange:
@@ -38,6 +40,7 @@ struct NowPlayingQueuePage: View {
         self.isActive = isActive
         self.usesArtworkTransition = usesArtworkTransition
         self.showsSongHeader = showsSongHeader
+        self.isCompactCard = isCompactCard
         self.onSongHeaderHiddenChange = onSongHeaderHiddenChange
         self.onSongHeaderOffsetChange = onSongHeaderOffsetChange
     }
@@ -63,9 +66,9 @@ struct NowPlayingQueuePage: View {
 
     private var standardBody: some View {
         VStack(spacing: 0) {
-            NowPlayingQueueModeControls()
-                .padding(.vertical, 8)
-                .frame(height: 60)
+            NowPlayingQueueModeControls(isCompactCard: isCompactCard)
+                .padding(.vertical, isCompactCard ? 6 : 8)
+                .frame(height: isCompactCard ? 44 : 60)
 
             ScrollViewReader { proxy in
                 List {
@@ -75,7 +78,7 @@ struct NowPlayingQueuePage: View {
                 .listStyle(.plain)
                 .listSectionSpacing(0)
                 .scrollContentBackground(.hidden)
-                .scrollIndicators(.visible)
+                .scrollIndicators(isCompactCard ? .hidden : .visible)
                 .contentMargins(.top, 0, for: .scrollContent)
                 .environment(\.defaultMinListRowHeight, 1)
                 .environment(\.defaultMinListHeaderHeight, 0)
@@ -162,7 +165,7 @@ struct NowPlayingQueuePage: View {
             Section {
                 HStack {
                     Text("ui.common.history")
-                        .font(.headline.bold())
+                        .font(isCompactCard ? .subheadline.bold() : .headline.bold())
                         .foregroundStyle(.white.opacity(0.82))
                     Spacer()
                     Button("ui.common.clear") {
@@ -171,18 +174,18 @@ struct NowPlayingQueuePage: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .font(.subheadline.weight(.semibold))
+                    .font(isCompactCard ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                     .foregroundStyle(.pink)
                     .disabled(player.isListenTogetherSessionActive)
                 }
-                .padding(.top, 10)
-                .padding(.bottom, 6)
+                .padding(.top, isCompactCard ? 6 : 10)
+                .padding(.bottom, isCompactCard ? 4 : 6)
                 .listRowInsets(.init())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
                 ForEach(historyEntries) { entry in
-                    NowPlayingQueueRow(entry: entry, isHistory: true)
+                    NowPlayingQueueRow(entry: entry, isHistory: true, isCompactCard: isCompactCard)
                         .moveDisabled(true)
                         .deleteDisabled(true)
                 }
@@ -214,7 +217,7 @@ struct NowPlayingQueuePage: View {
                 .listRowBackground(Color.clear)
             } else {
                 ForEach(upcomingEntries) { entry in
-                    NowPlayingQueueRow(entry: entry)
+                    NowPlayingQueueRow(entry: entry, isCompactCard: isCompactCard)
                 }
                 .onMove(perform: moveQueueItems)
             }
@@ -233,10 +236,10 @@ struct NowPlayingQueuePage: View {
     @ViewBuilder
     private var continueHeader: some View {
         let header = Text("ui.player.continue_playing")
-            .font(.title2.bold())
+            .font(isCompactCard ? .subheadline.bold() : .title2.bold())
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            .padding(.top, isCompactCard ? 8 : 14)
+            .padding(.bottom, isCompactCard ? 6 : 10)
             .listRowInsets(.init())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
@@ -312,7 +315,8 @@ struct NowPlayingQueuePage: View {
     }
 
     private var bottomContentInset: CGFloat {
-        presentation == .portrait
+        if isCompactCard { return 0 }
+        return presentation == .portrait
             ? NowPlayingBottomControls.coreHeight
             : 12
     }
@@ -370,6 +374,8 @@ private struct NowPlayingQueueModeControls: View {
     @Environment(PlayerStore.self) private var player
     @Environment(LibraryStore.self) private var library
 
+    var isCompactCard: Bool = false
+
     @State private var tapCounts: [String: Int] = [:]
 
     private var isInfiniteQueueAvailable: Bool {
@@ -388,18 +394,18 @@ private struct NowPlayingQueueModeControls: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                NowPlayingPlaybackModeMenu(style: .labeledPill)
+        if isCompactCard {
+            HStack(spacing: 6) {
+                NowPlayingPlaybackModeMenu(style: .compactCard)
 
                 if showsRerollButton {
-                    rerollButton
+                    compactRerollButton
                         .transition(.scale.combined(with: .opacity))
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
-                queueToggleButton(
+                compactQueueToggleButton(
                     id: "autoplay",
                     systemImage: "infinity",
                     isSelected: isInfiniteQueueEffective,
@@ -412,7 +418,7 @@ private struct NowPlayingQueueModeControls: View {
                     action: toggleAutoplay
                 )
 
-                queueToggleButton(
+                compactQueueToggleButton(
                     id: "automix",
                     systemImage: "circle.circle.fill",
                     isSelected: player.isAutoMixEnabled,
@@ -425,12 +431,134 @@ private struct NowPlayingQueueModeControls: View {
                     action: toggleAutoMix
                 )
             }
-            .frame(height: 44)
+            .frame(height: 32)
             .animation(
                 accessibilityReduceMotion ? nil : .snappy(duration: 0.25),
                 value: showsRerollButton
             )
+        } else {
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    NowPlayingPlaybackModeMenu(style: .labeledPill)
+
+                    if showsRerollButton {
+                        rerollButton
+                            .transition(.scale.combined(with: .opacity))
+                    }
+
+                    Spacer(minLength: 8)
+
+                    queueToggleButton(
+                        id: "autoplay",
+                        systemImage: "infinity",
+                        isSelected: isInfiniteQueueEffective,
+                        isEnabled: isInfiniteQueueAvailable,
+                        accessibilityLabel:
+                            player.isAutoplayEnabled
+                                ? L10n.string("ui.player.autoplay_off")
+                                : L10n.string("ui.player.autoplay_on"),
+                        identifier: "queue-mode-autoplay",
+                        action: toggleAutoplay
+                    )
+
+                    queueToggleButton(
+                        id: "automix",
+                        systemImage: "circle.circle.fill",
+                        isSelected: player.isAutoMixEnabled,
+                        isEnabled: !player.isListenTogetherSessionActive,
+                        accessibilityLabel:
+                            player.isAutoMixEnabled
+                                ? L10n.string("ui.player.automix_off")
+                                : L10n.string("ui.player.automix_on"),
+                        identifier: "queue-mode-automix",
+                        action: toggleAutoMix
+                    )
+                }
+                .frame(height: 44)
+                .animation(
+                    accessibilityReduceMotion ? nil : .snappy(duration: 0.25),
+                    value: showsRerollButton
+                )
+            }
         }
+    }
+
+    private var compactRerollButton: some View {
+        let isBusy = player.isStartingHeartMode || player.isReshuffling
+
+        return Button {
+            tapCounts["reroll", default: 0] += 1
+            NowPlayingHeartModeActions.reroll(
+                player: player,
+                library: library
+            )
+        } label: {
+            Group {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .symbolEffect(
+                            .rotate,
+                            value: accessibilityReduceMotion ? 0 : tapCounts["reroll", default: 0]
+                        )
+                }
+            }
+            .frame(width: 32, height: 32)
+            .background(.white.opacity(0.14), in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .accessibilityLabel("ui.player.reroll_queue")
+        .accessibilityIdentifier("queue-mode-reroll")
+    }
+
+    private func compactQueueToggleButton(
+        id: String,
+        systemImage: String,
+        isSelected: Bool,
+        isEnabled: Bool,
+        accessibilityLabel: String,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            tapCounts[id, default: 0] += 1
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .symbolEffect(
+                    .bounce,
+                    value: accessibilityReduceMotion ? 0 : tapCounts[id, default: 0]
+                )
+                .foregroundStyle(
+                    isSelected
+                        ? .black.opacity(0.84)
+                        : .white.opacity(isEnabled ? 0.86 : 0.38)
+                )
+                .frame(width: 32, height: 32)
+                .background(
+                    isSelected ? Color.white.opacity(0.92) : Color.white.opacity(0.14),
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
+        .accessibilityHint(
+            player.isListenTogetherSessionActive
+                ? L10n.string("ui.listen_together.playback_mode_managed")
+                : ""
+        )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var rerollButton: some View {
@@ -548,6 +676,7 @@ private struct NowPlayingQueueRow: View {
 
     let entry: UpcomingQueueEntry
     var isHistory = false
+    var isCompactCard = false
 
     var body: some View {
         let heartModeOrigin = player.heartModeTrackOrigin(
@@ -556,22 +685,22 @@ private struct NowPlayingQueueRow: View {
         )
 
         return Button(action: play) {
-            HStack(spacing: 12) {
+            HStack(spacing: isCompactCard ? 10 : 12) {
                 ArtworkImage(
                     url: entry.song.album?.artworkURL,
                     cornerRadius: 6
                 )
-                .frame(width: 48, height: 48)
+                .frame(width: isCompactCard ? 40 : 48, height: isCompactCard ? 40 : 48)
                 .opacity(isHistory ? 0.82 : 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     entry.song.markedTitle
-                        .font(.body)
+                        .font(isCompactCard ? .subheadline : .body)
                         .foregroundStyle(isHistory ? .white.opacity(0.82) : .white)
                         .lineLimit(1)
 
                     Text(entry.song.artistText)
-                        .font(.subheadline)
+                        .font(isCompactCard ? .caption : .subheadline)
                         .foregroundStyle(.white.opacity(isHistory ? 0.48 : 0.58))
                         .lineLimit(1)
                 }
@@ -583,7 +712,7 @@ private struct NowPlayingQueueRow: View {
                         origin: heartModeOrigin,
                         isOnDarkSurface: true
                     )
-                    .padding(.trailing, isHistory ? 4 : 12)
+                    .padding(.trailing, isHistory ? 4 : (isCompactCard ? 6 : 12))
                 }
             }
             .contentShape(.rect)
@@ -591,9 +720,9 @@ private struct NowPlayingQueueRow: View {
         .buttonStyle(.plain)
         .listRowInsets(
             .init(
-                top: 4,
+                top: isCompactCard ? 3 : 4,
                 leading: 0,
-                bottom: 4,
+                bottom: isCompactCard ? 3 : 4,
                 trailing: 0
             )
         )

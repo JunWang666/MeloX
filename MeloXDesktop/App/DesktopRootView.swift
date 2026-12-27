@@ -73,7 +73,9 @@ struct DesktopRootView: View {
                 )
 
                 DesktopNowPlayingLeadingAccessoryInstaller(
-                    isPresented: isNowPlayingRenderingActive && !isWindowFullScreen,
+                    isPresented: isNowPlayingRenderingActive
+                        && !isWindowFullScreen
+                        && !ui.isFoliaFullScreenPresented,
                     close: {
                         model.ui.isNowPlayingPresented = false
                     },
@@ -83,6 +85,7 @@ struct DesktopRootView: View {
                 DesktopNowPlayingTrailingAccessoryInstaller(
                     isPresented: isNowPlayingRenderingActive
                         && !isWindowFullScreen
+                        && !ui.isFoliaFullScreenPresented
                         && model.playbackVolume.isControlVisible,
                     model: model
                 )
@@ -165,7 +168,9 @@ struct DesktopRootView: View {
             Text(model.launchErrorMessage ?? L10n.string("ui.error.try_again_later"))
         }
         .onExitCommand {
-            if ui.isNowPlayingPresented {
+            if ui.isFoliaFullScreenPresented {
+                ui.isFoliaFullScreenPresented = false
+            } else if ui.isNowPlayingPresented {
                 ui.isNowPlayingPresented = false
             }
         }
@@ -189,7 +194,7 @@ struct DesktopRootView: View {
                 isRenderingActive: isRenderingActive
             )
 
-            if isWindowFullScreen && isRenderingActive {
+            if isWindowFullScreen && isRenderingActive && !model.ui.isFoliaFullScreenPresented {
                 HStack {
                     DesktopNowPlayingWindowControls(
                         close: { model.ui.isNowPlayingPresented = false },

@@ -4,6 +4,7 @@ enum DesktopQueuePresentation: Hashable {
     case inspector
     case nowPlaying
     case miniPlayer
+    case foliaCard
 }
 
 struct DesktopQueueMetrics {
@@ -67,6 +68,26 @@ struct DesktopQueueMetrics {
             menuSize = 28
             clearFont = .system(size: 14, weight: .medium)
             bottomFadeHeight = 72
+            bottomInset = 0
+            usesProminentSelection = true
+        case .foliaCard:
+            modeHorizontalPadding = 0
+            modeSpacing = 8
+            modeTopPadding = 8
+            modeHeight = 32
+            headerHorizontalPadding = 2
+            headerHeight = 36
+            rowLeadingInset = 2
+            rowTrailingInset = 2
+            artworkSize = 36
+            rowOuterSpacing = 6
+            rowContentSpacing = 10
+            rowVerticalInset = 5
+            rowTitleFont = .system(size: 13, weight: .medium)
+            rowSubtitleFont = .system(size: 11, weight: .regular)
+            menuSize = 24
+            clearFont = .system(size: 12, weight: .medium)
+            bottomFadeHeight = 16
             bottomInset = 0
             usesProminentSelection = true
         case .miniPlayer:

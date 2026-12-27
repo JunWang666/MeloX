@@ -228,7 +228,7 @@ struct DesktopQueueView: View {
 
     private var rowSeparatorColor: Color {
         switch presentation {
-        case .nowPlaying:
+        case .nowPlaying, .foliaCard:
             .white.opacity(0.13)
         case .inspector, .miniPlayer:
             .primary.opacity(0.10)

@@ -131,7 +131,7 @@ struct NowPlayingTabletView: View {
                             .accessibilityLabel(
                                 settings.lyricsStyle == .textPV
                                     ? L10n.string("ui.settings.lyrics.style.text_pv")
-                                    : L10n.string("ui.settings.skyline.title")
+                                    : L10n.string("ui.fullscreen_lyrics.title")
                             )
                         }
                     }

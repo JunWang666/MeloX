@@ -48,6 +48,9 @@ struct DesktopNowPlayingWindow: View {
 
     private var keepsScreenAwake: Bool {
         guard isActive, model.player.isPlaying else { return false }
+        if showsFoliaFullScreen {
+            return model.settings.foliaLyrics.keepsScreenAwake
+        }
         switch model.settings.playerScreenAwakeMode {
         case .disabled:
             return false
@@ -58,6 +61,14 @@ struct DesktopNowPlayingWindow: View {
         case .hiddenLyricsInterface:
             return false
         }
+    }
+
+    private var showsFoliaFullScreen: Bool {
+        guard model.player.currentSong != nil,
+              model.player.currentSong?.isPodcastProgram != true else {
+            return false
+        }
+        return model.ui.isFoliaFullScreenPresented
     }
 
     var body: some View {
@@ -72,6 +83,17 @@ struct DesktopNowPlayingWindow: View {
                         alignment: .topLeading
                     )
                     .zIndex(100)
+
+                if showsFoliaFullScreen {
+                    DesktopFoliaFullScreenView {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                            model.ui.isFoliaFullScreenPresented = false
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .transition(.opacity)
+                    .zIndex(200)
+                }
             }
             .frame(
                 width: proxy.size.width,
@@ -79,6 +101,7 @@ struct DesktopNowPlayingWindow: View {
                 alignment: .topLeading
             )
             .clipped()
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: showsFoliaFullScreen)
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 980, minHeight: 540)
@@ -195,6 +218,25 @@ struct DesktopNowPlayingWindow: View {
 
     private var playerChrome: some View {
         HStack(alignment: .center, spacing: 8) {
+            if model.player.currentSong != nil,
+               model.player.currentSong?.isPodcastProgram != true {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                        model.ui.isFoliaFullScreenPresented = true
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .modifier(FoliaGlassSurface(shape: Circle()))
+                .help(L10n.string("ui.fullscreen_lyrics.title"))
+                .accessibilityLabel(L10n.string("ui.fullscreen_lyrics.title"))
+            }
+
             if model.player.isKaraokeAvailableForCurrentSong {
                 DesktopNowPlayingKaraokeControl()
             }

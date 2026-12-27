@@ -24,14 +24,35 @@ struct NowPlayingLandscapeView: View {
     var body: some View {
         ZStack {
             if showsSkylineLyrics, page == .lyrics {
-                SkylineLyricsView(
-                    artworkURL: song.album?.artworkURL,
-                    lyrics: lyrics,
-                    errorMessage: lyricError,
-                    highlightedLyricID: highlightedLyricID,
-                    onExit: exitSkylineLyrics
-                )
-                .transition(.opacity)
+                if settings.fullScreenLyricsStyle == .folia {
+                    FoliaFullScreenPlayerView(
+                        song: song,
+                        lyrics: lyrics,
+                        errorMessage: lyricError,
+                        onSwitchToSkyline: {
+                            withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.35)) {
+                                settings.fullScreenLyricsStyle = .skyline
+                            }
+                        },
+                        onDismiss: exitSkylineLyrics
+                    )
+                    .transition(.opacity)
+                } else {
+                    SkylineLyricsView(
+                        artworkURL: song.album?.artworkURL,
+                        lyrics: lyrics,
+                        errorMessage: lyricError,
+                        highlightedLyricID: highlightedLyricID,
+                        onSelectFoliaMode: { mode in
+                            settings.foliaLyrics.mode = mode
+                            withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.35)) {
+                                settings.fullScreenLyricsStyle = .folia
+                            }
+                        },
+                        onExit: exitSkylineLyrics
+                    )
+                    .transition(.opacity)
+                }
             } else {
                 standardPlayer
                     .transition(.opacity)

@@ -9,6 +9,7 @@ struct SkylineLyricsView: View {
     let lyrics: [LyricLine]
     let errorMessage: String?
     let highlightedLyricID: LyricLine.ID?
+    var onSelectFoliaMode: ((FoliaMode) -> Void)? = nil
     let onExit: () -> Void
 
     @State private var controlsAreVisible = true
@@ -62,7 +63,7 @@ struct SkylineLyricsView: View {
         .task(id: controlsGeneration) {
             guard controlsAreVisible, !accessibilityVoiceOverEnabled else { return }
             do {
-                try await Task.sleep(for: .seconds(3))
+                try await Task.sleep(for: .seconds(5))
             } catch {
                 return
             }
@@ -203,29 +204,60 @@ struct SkylineLyricsView: View {
         }
     }
 
-    @ViewBuilder
     private var exitControl: some View {
-        if controlsAreVisible {
-            VStack {
-                HStack {
-                    Spacer()
+        VStack {
+            HStack(spacing: 10) {
+                Spacer()
 
-                    Button(action: onExit) {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
+                if let onSelectFoliaMode {
+                    Menu {
+                        FoliaFullScreenThemeMenuContent(
+                            isSkylineSelected: true,
+                            supportsSkyline: true,
+                            selectedFoliaMode: settings.foliaLyrics.mode,
+                            selectedBackgroundStyle: settings.foliaLyrics.backgroundStyle,
+                            onSelectSkyline: {
+                                scheduleControlsToHide()
+                            },
+                            onSelectFoliaMode: { mode in
+                                onSelectFoliaMode(mode)
+                            },
+                            onSelectBackground: { bg in
+                                settings.foliaLyrics.backgroundStyle = bg
+                            }
+                        )
+                    } label: {
+                        Image(systemName: "sparkles.rectangle.stack")
                             .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: .circle)
                             .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("ui.lyrics.return_standard")
+                    .tint(.white)
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("ui.fullscreen_lyrics.switch_theme")
                 }
 
-                Spacer()
+                Button(action: onExit) {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("ui.lyrics.return_standard")
             }
-            .safeAreaPadding(12)
-            .transition(.opacity)
+
+            Spacer()
         }
+        .safeAreaPadding(12)
+        .opacity(controlsAreVisible ? 1 : 0)
+        .allowsHitTesting(controlsAreVisible)
+        .accessibilityHidden(!controlsAreVisible)
+        .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.25), value: controlsAreVisible)
     }
 
     private var activeLyricIndex: Int? {

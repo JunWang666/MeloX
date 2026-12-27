@@ -140,6 +140,7 @@ final class DesktopUIState {
     var isPlayerHovered = false
     var isPlayerProgressHovered = false
     var isNowPlayingPresented = false
+    var isFoliaFullScreenPresented = false
     private(set) var contextualLoadingMessages: [DesktopSection: String] = [:]
     private(set) var presentedLoadingMessage: String?
 

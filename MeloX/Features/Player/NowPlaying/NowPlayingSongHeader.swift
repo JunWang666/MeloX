@@ -166,7 +166,7 @@ struct NowPlayingLandscapeSongHeader: View {
                     .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("ui.settings.skyline.title")
+                .accessibilityLabel("ui.fullscreen_lyrics.title")
             }
 
             NowPlayingSongActions(song: song)
