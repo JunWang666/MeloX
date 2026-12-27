@@ -13,9 +13,15 @@ struct FoliaBackdropView: View {
     let songSeed: UInt64
     let reduceMotion: Bool
     var isReducedQuality = false
+    var monetBackgroundFullOverlay = false
+    var nomandEffect: FoliaNomandEffect = .flutedGlass
 
     private var shaderMaxPixelEdge: CGFloat {
         isReducedQuality ? 240 : 360
+    }
+
+    private var nomandMaxPixelEdge: CGFloat {
+        isReducedQuality ? 280 : 440
     }
 
     var body: some View {
@@ -39,7 +45,7 @@ struct FoliaBackdropView: View {
                 }
 
                 // Light atmospheric edge veil keeps HUD and subtitles readable without muddying colors.
-                if style != .pureDark {
+                if style != .pureDark && style != .sora {
                     LinearGradient(
                         stops: [
                             .init(color: .black.opacity(0.14), location: 0),
@@ -76,16 +82,27 @@ struct FoliaBackdropView: View {
             }
         case .pureDark:
             pureDarkLayer(in: size)
+        case .monet:
+            monetBackdropLayer(in: size)
+        case .nomand:
+            nomandBackdropLayer(in: size)
+        case .sora:
+            FoliaSoraStarfieldCanvas(
+                palette: palette,
+                visualTime: visualTime,
+                songSeed: songSeed,
+                reduceMotion: reduceMotion
+            )
         }
     }
 
-    private func shaderSurfaceSize(for size: CGSize) -> CGSize {
+    private func shaderSurfaceSize(for size: CGSize, maxEdge: CGFloat? = nil) -> CGSize {
         guard size.width > 0, size.height > 0 else { return CGSize(width: 1, height: 1) }
         let scale = max(displayScale, 1)
         let longest = max(size.width * scale, size.height * scale, 1)
-        let maxEdge = shaderMaxPixelEdge
-        guard longest > maxEdge else { return size }
-        let factor = maxEdge / longest
+        let limit = maxEdge ?? shaderMaxPixelEdge
+        guard longest > limit else { return size }
+        let factor = limit / longest
         return CGSize(
             width: max((size.width * factor).rounded(.up), 1),
             height: max((size.height * factor).rounded(.up), 1)
@@ -219,6 +236,206 @@ struct FoliaBackdropView: View {
                 endRadius: maxR
             )
             .blendMode(.plusLighter)
+        }
+    }
+
+    private func monetBackdropLayer(in size: CGSize) -> some View {
+        let driftX = reduceMotion ? 0 : sin(visualTime * 0.09) * 16
+        let driftY = reduceMotion ? 0 : cos(visualTime * 0.07) * 10
+        let zoom = 1.14 + (reduceMotion ? 0 : sin(visualTime * 0.11) * 0.03)
+        let fallbackGradient = LinearGradient(
+            colors: [
+                palette.accentColor.opacity(0.24),
+                palette.backgroundColor.opacity(0.96),
+                palette.meshColors.first.map { Color(foliaRGB: $0).opacity(0.22) } ?? palette.glowColor.opacity(0.20),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        let readabilityGradient = LinearGradient(
+            stops: [
+                .init(color: palette.backgroundColor.opacity(0.18), location: 0.0),
+                .init(color: palette.backgroundColor.opacity(0.32), location: 0.34),
+                .init(color: palette.backgroundColor.opacity(0.66), location: 0.70),
+                .init(color: palette.backgroundColor.opacity(0.84), location: 1.0),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+
+        return ZStack(alignment: .leading) {
+            fallbackGradient
+
+            if let coverImage {
+                if monetBackgroundFullOverlay {
+                    Image(decorative: coverImage, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(zoom)
+                        .offset(x: driftX, y: driftY)
+                        .saturation(1.18 + audio.high * 0.08)
+                        .clipped()
+                } else {
+                    let paneWidth = size.width * 0.64
+                    Image(decorative: coverImage, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: paneWidth, height: size.height)
+                        .scaleEffect(zoom)
+                        .offset(x: driftX, y: driftY)
+                        .saturation(1.16)
+                        .opacity(0.46)
+                        .clipped()
+                        .mask {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .white, location: 0.0),
+                                    .init(color: .white.opacity(0.94), location: 0.48),
+                                    .init(color: .white.opacity(0.46), location: 0.74),
+                                    .init(color: .clear, location: 1.0),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        }
+
+                    RadialGradient(
+                        colors: [palette.accentColor.opacity(0.20), .clear],
+                        center: UnitPoint(x: 0.18, y: 0.34),
+                        startRadius: 0,
+                        endRadius: max(size.width, size.height) * 0.42
+                    )
+                }
+            }
+
+            readabilityGradient
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+
+    private func nomandBackdropLayer(in size: CGSize) -> some View {
+        let surface = shaderSurfaceSize(for: size, maxEdge: nomandMaxPixelEdge)
+        let bg = palette.background
+        let accent = palette.accent
+        let primary = palette.primaryText
+        let shader = ShaderLibrary.foliaNomandLayer(
+            .float2(surface),
+            .float(Float(visualTime.truncatingRemainder(dividingBy: 3600))),
+            .float(nomandEffect.shaderIndex),
+            .float(Float(audio.power)),
+            .float4(Float(bg.x), Float(bg.y), Float(bg.z), 1),
+            .float4(Float(accent.x), Float(accent.y), Float(accent.z), 1),
+            .float4(Float(primary.x), Float(primary.y), Float(primary.z), 1)
+        )
+
+        return ZStack {
+            Group {
+                if let coverImage {
+                    Image(decorative: coverImage, scale: 1.0)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: surface.width, height: surface.height)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [
+                            Color(foliaRGB: palette.meshColors.first ?? palette.accent),
+                            palette.backgroundColor,
+                            Color(foliaRGB: palette.meshColors.count > 1 ? palette.meshColors[1] : palette.glow),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .frame(width: surface.width, height: surface.height)
+                }
+            }
+            .layerEffect(shader, maxSampleOffset: CGSize(width: 48, height: 48))
+            .drawingGroup(opaque: true)
+            .scaleEffect(
+                x: (size.width / max(surface.width, 1)) * 1.02,
+                y: (size.height / max(surface.height, 1)) * 1.02
+            )
+            .frame(width: size.width, height: size.height)
+            .clipped()
+
+            palette.backgroundColor.opacity(0.32)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+}
+
+/// Folia "Sora" (空) starfield backdrop: 150 slow-drifting twinkling stars over deep void.
+private struct FoliaSoraStarfieldCanvas: View {
+    let palette: FoliaThemePalette
+    let visualTime: TimeInterval
+    let songSeed: UInt64
+    let reduceMotion: Bool
+
+    @State private var cache = StarCache()
+
+    private struct Star {
+        let xPhase: Double
+        let yBase: Double
+        let speed: Double
+        let sizeFactor: Double
+        let twinkleFreq: Double
+        let twinklePhase: Double
+        let isAccent: Bool
+    }
+
+    private final class StarCache {
+        var seed: UInt64?
+        var stars: [Star] = []
+
+        func ensureBuilt(for seed: UInt64) {
+            guard self.seed != seed else { return }
+            self.seed = seed
+            stars = (0..<150).map { i in
+                let s = FoliaDeterministicRandom.combine(seed ^ 0x517C_C1B7, UInt64(i &* 2654435761))
+                let sizeRand = FoliaDeterministicRandom.unit(s ^ 0x22)
+                return Star(
+                    xPhase: FoliaDeterministicRandom.unit(s ^ 0x11),
+                    yBase: 0.05 + FoliaDeterministicRandom.unit(s ^ 0x33) * 0.90,
+                    speed: 0.008 + FoliaDeterministicRandom.unit(s ^ 0x44) * 0.024,
+                    sizeFactor: 0.0014 + 0.0052 * pow(sizeRand, 3.6),
+                    twinkleFreq: 1.0 + FoliaDeterministicRandom.unit(s ^ 0x55) * 2.5,
+                    twinklePhase: FoliaDeterministicRandom.unit(s ^ 0x66) * .pi * 2,
+                    isAccent: FoliaDeterministicRandom.unit(s ^ 0x77) > 0.90
+                )
+            }
+        }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 1, size.height > 1 else { return }
+            cache.ensureBuilt(for: songSeed)
+
+            let voidColor = Color(foliaRGB: SIMD3<Double>(0.008, 0.012, 0.024))
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(voidColor))
+
+            let t = reduceMotion ? 0.0 : visualTime
+            let margin = size.width * 0.05
+            let spanW = size.width + margin * 2.0
+            let baseColor = palette.primaryTextColor
+            let accentColor = palette.accentColor
+
+            for star in cache.stars {
+                var fx = (star.xPhase + t * star.speed).truncatingRemainder(dividingBy: 1.0)
+                if fx < 0 { fx += 1.0 }
+                let x = fx * spanW - margin
+                let wave = sin(t * 0.3 + star.yBase * 6.2831853) * (size.height * 0.01)
+                let y = star.yBase * size.height + wave
+                let radius = max(1.0, star.sizeFactor * size.height * 0.85)
+                let blink = 0.30 + 0.70 * (sin(t * star.twinkleFreq + star.twinklePhase) * 0.5 + 0.5)
+                let color = (star.isAccent ? accentColor : baseColor).opacity(blink * 0.88)
+
+                let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                context.fill(Path(ellipseIn: rect), with: .color(color))
+            }
         }
     }
 }

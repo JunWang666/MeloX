@@ -33,6 +33,19 @@ final class FoliaLyricsPreferences {
         static let claddaghEllipseTiltDegrees = "foliaLyrics.claddaghEllipseTiltDegrees"
         static let dioramaShowsWaterReflection = "foliaLyrics.dioramaShowsWaterReflection"
         static let dioramaShowsParticleField = "foliaLyrics.dioramaShowsParticleField"
+        static let monetBackgroundFullOverlay = "foliaLyrics.monetBackgroundFullOverlay"
+        static let nomandEffect = "foliaLyrics.nomandEffect"
+        static let monetMirrorsLayout = "foliaLyrics.monetMirrorsLayout"
+        static let monetUsesSquarePortrait = "foliaLyrics.monetUsesSquarePortrait"
+        static let monetUsesLineSpectrum = "foliaLyrics.monetUsesLineSpectrum"
+        static let cappellaShowsEmoMessages = "foliaLyrics.cappellaShowsEmoMessages"
+        static let sonnetShowsOuterFrame = "foliaLyrics.sonnetShowsOuterFrame"
+        static let temperaHighContrastBlocks = "foliaLyrics.temperaHighContrastBlocks"
+        static let nebbiaScene = "foliaLyrics.nebbiaScene"
+        static let metaphorInvertColors = "foliaLyrics.metaphorInvertColors"
+        static let hanabiShowsCollage = "foliaLyrics.hanabiShowsCollage"
+        static let tuneScene = "foliaLyrics.tuneScene"
+        static let machiScene = "foliaLyrics.machiScene"
     }
 
     var mode: FoliaMode {
@@ -107,6 +120,58 @@ final class FoliaLyricsPreferences {
         didSet { defaults.set(dioramaShowsParticleField, forKey: Key.dioramaShowsParticleField) }
     }
 
+    var monetBackgroundFullOverlay: Bool {
+        didSet { defaults.set(monetBackgroundFullOverlay, forKey: Key.monetBackgroundFullOverlay) }
+    }
+
+    var nomandEffect: FoliaNomandEffect {
+        didSet { defaults.set(nomandEffect.rawValue, forKey: Key.nomandEffect) }
+    }
+
+    var monetMirrorsLayout: Bool {
+        didSet { defaults.set(monetMirrorsLayout, forKey: Key.monetMirrorsLayout) }
+    }
+
+    var monetUsesSquarePortrait: Bool {
+        didSet { defaults.set(monetUsesSquarePortrait, forKey: Key.monetUsesSquarePortrait) }
+    }
+
+    var monetUsesLineSpectrum: Bool {
+        didSet { defaults.set(monetUsesLineSpectrum, forKey: Key.monetUsesLineSpectrum) }
+    }
+
+    var cappellaShowsEmoMessages: Bool {
+        didSet { defaults.set(cappellaShowsEmoMessages, forKey: Key.cappellaShowsEmoMessages) }
+    }
+
+    var sonnetShowsOuterFrame: Bool {
+        didSet { defaults.set(sonnetShowsOuterFrame, forKey: Key.sonnetShowsOuterFrame) }
+    }
+
+    var temperaHighContrastBlocks: Bool {
+        didSet { defaults.set(temperaHighContrastBlocks, forKey: Key.temperaHighContrastBlocks) }
+    }
+
+    var nebbiaScene: FoliaNebbiaScene {
+        didSet { defaults.set(nebbiaScene.rawValue, forKey: Key.nebbiaScene) }
+    }
+
+    var metaphorInvertColors: Bool {
+        didSet { defaults.set(metaphorInvertColors, forKey: Key.metaphorInvertColors) }
+    }
+
+    var hanabiShowsCollage: Bool {
+        didSet { defaults.set(hanabiShowsCollage, forKey: Key.hanabiShowsCollage) }
+    }
+
+    var tuneScene: FoliaTuneScene {
+        didSet { defaults.set(tuneScene.rawValue, forKey: Key.tuneScene) }
+    }
+
+    var machiScene: FoliaMachiScene {
+        didSet { defaults.set(machiScene.rawValue, forKey: Key.machiScene) }
+    }
+
     @ObservationIgnored
     private let defaults: UserDefaults
 
@@ -139,6 +204,19 @@ final class FoliaLyricsPreferences {
         )
         dioramaShowsWaterReflection = defaults.object(forKey: Key.dioramaShowsWaterReflection) as? Bool ?? true
         dioramaShowsParticleField = defaults.object(forKey: Key.dioramaShowsParticleField) as? Bool ?? true
+        monetBackgroundFullOverlay = defaults.object(forKey: Key.monetBackgroundFullOverlay) as? Bool ?? false
+        nomandEffect = FoliaNomandEffect(rawValue: defaults.string(forKey: Key.nomandEffect) ?? "") ?? .flutedGlass
+        monetMirrorsLayout = defaults.object(forKey: Key.monetMirrorsLayout) as? Bool ?? false
+        monetUsesSquarePortrait = defaults.object(forKey: Key.monetUsesSquarePortrait) as? Bool ?? false
+        monetUsesLineSpectrum = defaults.object(forKey: Key.monetUsesLineSpectrum) as? Bool ?? false
+        cappellaShowsEmoMessages = defaults.object(forKey: Key.cappellaShowsEmoMessages) as? Bool ?? true
+        sonnetShowsOuterFrame = defaults.object(forKey: Key.sonnetShowsOuterFrame) as? Bool ?? true
+        temperaHighContrastBlocks = defaults.object(forKey: Key.temperaHighContrastBlocks) as? Bool ?? true
+        nebbiaScene = FoliaNebbiaScene(rawValue: defaults.string(forKey: Key.nebbiaScene) ?? "") ?? .rainyCity
+        metaphorInvertColors = defaults.object(forKey: Key.metaphorInvertColors) as? Bool ?? false
+        hanabiShowsCollage = defaults.object(forKey: Key.hanabiShowsCollage) as? Bool ?? true
+        tuneScene = FoliaTuneScene(rawValue: defaults.string(forKey: Key.tuneScene) ?? "") ?? .auto
+        machiScene = FoliaMachiScene(rawValue: defaults.string(forKey: Key.machiScene) ?? "") ?? .auto
     }
 
     func reset() {
@@ -160,5 +238,18 @@ final class FoliaLyricsPreferences {
         claddaghEllipseTiltDegrees = Self.defaultCladdaghTiltDegrees
         dioramaShowsWaterReflection = true
         dioramaShowsParticleField = true
+        monetBackgroundFullOverlay = false
+        nomandEffect = .flutedGlass
+        monetMirrorsLayout = false
+        monetUsesSquarePortrait = false
+        monetUsesLineSpectrum = false
+        cappellaShowsEmoMessages = true
+        sonnetShowsOuterFrame = true
+        temperaHighContrastBlocks = true
+        nebbiaScene = .rainyCity
+        metaphorInvertColors = false
+        hanabiShowsCollage = true
+        tuneScene = .auto
+        machiScene = .auto
     }
 }

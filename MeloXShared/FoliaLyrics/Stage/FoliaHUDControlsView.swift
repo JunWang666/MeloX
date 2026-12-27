@@ -707,11 +707,20 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
     }
 
     private var hasSpecificEffectControls: Bool {
-        if preferences.backgroundStyle == .fluidGeometric { return true }
+        if preferences.mode.usesSharedBackdrop {
+            switch preferences.backgroundStyle {
+            case .fluidGeometric, .monet, .nomand:
+                return true
+            default:
+                break
+            }
+        }
         switch preferences.mode {
-        case .luminous, .partita, .pendolo, .claddagh, .diorama:
+        case .luminous, .partita, .pendolo, .claddagh, .diorama,
+             .monet, .cappella, .sonnet, .tempera, .nebbia,
+             .metaphor, .hanabi, .tune, .machi:
             return true
-        case .fume, .mindscape, .tilt:
+        case .fume, .mindscape, .tilt, .still, .miro, .lumiere:
             return false
         }
     }
@@ -763,16 +772,162 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
                 isOn: $preferences.dioramaShowsParticleField,
                 onChange: onUserActivity
             )
-        case .fume, .mindscape, .tilt:
+        case .monet:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.monet_mirror",
+                isOn: $preferences.monetMirrorsLayout,
+                onChange: onUserActivity
+            )
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.monet_square_portrait",
+                isOn: $preferences.monetUsesSquarePortrait,
+                onChange: onUserActivity
+            )
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.monet_line_spectrum",
+                isOn: $preferences.monetUsesLineSpectrum,
+                onChange: onUserActivity
+            )
+        case .cappella:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.cappella_emo",
+                isOn: $preferences.cappellaShowsEmoMessages,
+                onChange: onUserActivity
+            )
+        case .sonnet:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.sonnet_frame",
+                isOn: $preferences.sonnetShowsOuterFrame,
+                onChange: onUserActivity
+            )
+        case .tempera:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.tempera_high_contrast",
+                isOn: $preferences.temperaHighContrastBlocks,
+                onChange: onUserActivity
+            )
+        case .nebbia:
+            inlineOptionStrip(
+                options: FoliaNebbiaScene.allCases,
+                selected: preferences.nebbiaScene,
+                title: { $0.title }
+            ) { newScene in
+                onUserActivity()
+                preferences.nebbiaScene = newScene
+            }
+        case .metaphor:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.metaphor_invert",
+                isOn: $preferences.metaphorInvertColors,
+                onChange: onUserActivity
+            )
+        case .hanabi:
+            FoliaInlineToggleRow(
+                title: "ui.folia.settings.hanabi_collage",
+                isOn: $preferences.hanabiShowsCollage,
+                onChange: onUserActivity
+            )
+        case .tune:
+            inlineOptionGrid(
+                options: FoliaTuneScene.allCases,
+                selected: preferences.tuneScene,
+                title: { $0.title }
+            ) { newScene in
+                onUserActivity()
+                preferences.tuneScene = newScene
+            }
+        case .machi:
+            inlineOptionGrid(
+                options: FoliaMachiScene.allCases,
+                selected: preferences.machiScene,
+                title: { $0.title }
+            ) { newScene in
+                onUserActivity()
+                preferences.machiScene = newScene
+            }
+        case .fume, .mindscape, .tilt, .still, .miro, .lumiere:
             EmptyView()
         }
 
-        if preferences.backgroundStyle == .fluidGeometric {
-            FoliaInlineToggleRow(
-                title: "ui.folia.settings.geometric_particles",
-                isOn: $preferences.showsGeometricParticles,
-                onChange: onUserActivity
-            )
+        if preferences.mode.usesSharedBackdrop {
+            if preferences.backgroundStyle == .fluidGeometric {
+                FoliaInlineToggleRow(
+                    title: "ui.folia.settings.geometric_particles",
+                    isOn: $preferences.showsGeometricParticles,
+                    onChange: onUserActivity
+                )
+            } else if preferences.backgroundStyle == .monet {
+                FoliaInlineToggleRow(
+                    title: "ui.folia.settings.monet_bg_full",
+                    isOn: $preferences.monetBackgroundFullOverlay,
+                    onChange: onUserActivity
+                )
+            } else if preferences.backgroundStyle == .nomand {
+                inlineOptionGrid(
+                    options: FoliaNomandEffect.allCases,
+                    selected: preferences.nomandEffect,
+                    title: { $0.title }
+                ) { newEffect in
+                    onUserActivity()
+                    preferences.nomandEffect = newEffect
+                }
+            }
+        }
+    }
+
+    private func inlineOptionStrip<T: Identifiable & Equatable>(
+        options: [T],
+        selected: T,
+        title: @escaping (T) -> String,
+        onSelect: @escaping (T) -> Void
+    ) -> some View {
+        HStack(spacing: 3) {
+            ForEach(options) { option in
+                let isSelected = option == selected
+                Button {
+                    onSelect(option)
+                } label: {
+                    Text(verbatim: title(option))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.black.opacity(0.88) : Color.white.opacity(0.82))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 27)
+                        .background(isSelected ? Color.white.opacity(0.92) : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(.white.opacity(0.11), in: Capsule())
+    }
+
+    private func inlineOptionGrid<T: Identifiable & Equatable>(
+        options: [T],
+        selected: T,
+        title: @escaping (T) -> String,
+        onSelect: @escaping (T) -> Void
+    ) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+            spacing: 6
+        ) {
+            ForEach(options) { option in
+                let isSelected = option == selected
+                Button {
+                    onSelect(option)
+                } label: {
+                    Text(verbatim: title(option))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.black.opacity(0.88) : Color.white.opacity(0.84))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(isSelected ? Color.white.opacity(0.92) : Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -1217,7 +1372,7 @@ private struct FoliaInlineToggleRow: View {
     }
 }
 
-private struct FoliaCrispArtworkView: View {
+struct FoliaCrispArtworkView: View {
     let artworkURL: URL?
     let accentColor: Color
     let cornerRadius: CGFloat

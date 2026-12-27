@@ -118,10 +118,21 @@ struct FoliaLyricsCoreChecks {
         precondition(playingEnergy.power > 0 && playingEnergy.power <= 1.0 && playingEnergy.bass > 0.5)
 
         // 6. FoliaMode & Background enum completeness
-        precondition(FoliaMode.allCases.count == 8)
-        precondition(FoliaBackgroundStyle.allCases.count == 4)
+        precondition(FoliaMode.allCases.count == 20)
+        precondition(FoliaBackgroundStyle.allCases.count == 7)
         precondition(FoliaBackgroundStyle.latent.next() == .fluidGeometric)
-        precondition(FoliaBackgroundStyle.pureDark.next() == .latent)
+        precondition(FoliaBackgroundStyle.sora.next() == .latent)
+        precondition(FoliaMode.still.usesSharedBackdrop == false)
+        precondition(FoliaMode.hanabi.usesSharedBackdrop == false)
+        precondition(FoliaMode.luminous.usesSharedBackdrop == true)
+        precondition(FoliaMode.monet.rendersOwnSubtitles == true)
+        precondition(FoliaMode.nebbia.rendersDuringInterlude == true)
+        precondition(FoliaNomandEffect.allCases.count == 4)
+        precondition(FoliaNebbiaScene.allCases.count == 2)
+        precondition(FoliaTuneScene.auto.resolved(seed: doc.seed) != .auto)
+        precondition(FoliaMachiScene.auto.resolved(seed: doc.seed) != .auto)
+        precondition(FoliaMode.luminous.previous() == .machi)
+        precondition(FoliaMode.machi.next() == .luminous)
 
         // 7. Diorama path monotonicity
         let path = FoliaDioramaVisualizer.buildPath(count: 10, seed: doc.seed)

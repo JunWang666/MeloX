@@ -105,6 +105,7 @@ struct FoliaStageView<QueueContent: View>: View {
             FoliaVisualizerStageLayer(
                 songTitle: songTitle,
                 artistName: artistName,
+                artworkURL: artworkURL,
                 errorMessage: errorMessage,
                 isPlaying: isPlaying,
                 lyricsAdvanceTime: lyricsAdvanceTime,
@@ -195,29 +196,35 @@ struct FoliaStageView<QueueContent: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            // Tier 1: Low-frequency full-bleed backdrop layer (12–20 FPS)
-            FoliaBackdropStageLayer(
-                isPlaying: isPlaying,
-                lyricsAdvanceTime: lyricsAdvanceTime,
-                document: document,
-                sourcePalette: sourcePalette,
-                targetPalette: targetPalette,
-                paletteTransitionStart: paletteTransitionStart,
-                paletteTransitionDuration: paletteTransitionDuration,
-                coverImage: coverImage,
-                visualClockOrigin: visualClockOrigin,
-                interval: backdropInterval,
-                isPaused: pausesBackdrop,
-                isReducedQuality: isReducedQuality,
-                suppressParticles: suppressParticles,
-                seekRevision: seekRevision,
-                preferences: preferences,
-                playbackTimeProvider: playbackTimeProvider,
-                beatPulseProvider: beatPulseProvider,
-                spectrumProvider: spectrumProvider
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+            if preferences.mode.usesSharedBackdrop {
+                // Tier 1: Low-frequency full-bleed backdrop layer (12–20 FPS)
+                FoliaBackdropStageLayer(
+                    isPlaying: isPlaying,
+                    lyricsAdvanceTime: lyricsAdvanceTime,
+                    document: document,
+                    sourcePalette: sourcePalette,
+                    targetPalette: targetPalette,
+                    paletteTransitionStart: paletteTransitionStart,
+                    paletteTransitionDuration: paletteTransitionDuration,
+                    coverImage: coverImage,
+                    visualClockOrigin: visualClockOrigin,
+                    interval: backdropInterval,
+                    isPaused: pausesBackdrop,
+                    isReducedQuality: isReducedQuality,
+                    suppressParticles: suppressParticles,
+                    seekRevision: seekRevision,
+                    preferences: preferences,
+                    playbackTimeProvider: playbackTimeProvider,
+                    beatPulseProvider: beatPulseProvider,
+                    spectrumProvider: spectrumProvider
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            } else {
+                Color.black
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -289,13 +296,23 @@ struct FoliaStageView<QueueContent: View>: View {
 
     private var keyboardShortcutLayer: some View {
         ZStack {
-            ForEach(Array(FoliaMode.allCases.enumerated()), id: \.element.id) { idx, mode in
+            ForEach(Array(FoliaMode.allCases.prefix(9).enumerated()), id: \.element.id) { idx, mode in
                 Button("") {
                     preferences.mode = mode
                     registerHUDActivity()
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(idx + 1)")), modifiers: [])
             }
+            Button("") {
+                preferences.mode = preferences.mode.previous()
+                registerHUDActivity()
+            }
+            .keyboardShortcut("[", modifiers: [])
+            Button("") {
+                preferences.mode = preferences.mode.next()
+                registerHUDActivity()
+            }
+            .keyboardShortcut("]", modifiers: [])
             Button("") {
                 preferences.backgroundStyle = preferences.backgroundStyle.next()
                 registerHUDActivity()
@@ -467,7 +484,9 @@ private struct FoliaBackdropStageLayer: View {
                 showsGeometricParticles: preferences.showsGeometricParticles && !suppressParticles,
                 songSeed: document.seed,
                 reduceMotion: accessibilityReduceMotion,
-                isReducedQuality: isReducedQuality
+                isReducedQuality: isReducedQuality,
+                monetBackgroundFullOverlay: preferences.monetBackgroundFullOverlay,
+                nomandEffect: preferences.nomandEffect
             )
         }
     }
@@ -480,6 +499,7 @@ private struct FoliaVisualizerStageLayer: View {
 
     let songTitle: String
     let artistName: String
+    let artworkURL: URL?
     let errorMessage: String?
     let isPlaying: Bool
     let lyricsAdvanceTime: TimeInterval
@@ -546,6 +566,18 @@ private struct FoliaVisualizerStageLayer: View {
                 claddaghEllipseTiltDegrees: preferences.claddaghEllipseTiltDegrees,
                 dioramaShowsWaterReflection: preferences.dioramaShowsWaterReflection,
                 dioramaShowsParticleField: preferences.dioramaShowsParticleField,
+                artworkURL: artworkURL,
+                monetMirrorsLayout: preferences.monetMirrorsLayout,
+                monetUsesSquarePortrait: preferences.monetUsesSquarePortrait,
+                monetUsesLineSpectrum: preferences.monetUsesLineSpectrum,
+                cappellaShowsEmoMessages: preferences.cappellaShowsEmoMessages,
+                sonnetShowsOuterFrame: preferences.sonnetShowsOuterFrame,
+                temperaHighContrastBlocks: preferences.temperaHighContrastBlocks,
+                nebbiaScene: preferences.nebbiaScene,
+                metaphorInvertColors: preferences.metaphorInvertColors,
+                hanabiShowsCollage: preferences.hanabiShowsCollage,
+                tuneScene: preferences.tuneScene,
+                machiScene: preferences.machiScene,
                 coverImage: coverImage,
                 isPlaying: isPlaying,
                 reduceMotion: accessibilityReduceMotion,
@@ -553,7 +585,13 @@ private struct FoliaVisualizerStageLayer: View {
             )
 
             Group {
-                if document.isEmpty {
+                if errorMessage != nil && document.isEmpty {
+                    emptyOrInstrumentalLayer(palette: palette, visualTime: visualTime, audio: audio, progress: nil)
+                } else if preferences.mode.rendersDuringInterlude {
+                    visualizerContent(input: input)
+                        .id(preferences.mode)
+                        .transition(modeSwitchTransition)
+                } else if document.isEmpty {
                     emptyOrInstrumentalLayer(palette: palette, visualTime: visualTime, audio: audio, progress: nil)
                 } else if runtime.activeLine == nil && runtime.recentCompletedLine == nil {
                     emptyOrInstrumentalLayer(
@@ -596,6 +634,30 @@ private struct FoliaVisualizerStageLayer: View {
             FoliaCladdaghVisualizer(input: input)
         case .diorama:
             FoliaDioramaVisualizer(input: input)
+        case .monet:
+            FoliaMonetVisualizer(input: input)
+        case .cappella:
+            FoliaCappellaVisualizer(input: input)
+        case .still:
+            FoliaStillVisualizer(input: input)
+        case .miro:
+            FoliaMiroVisualizer(input: input)
+        case .sonnet:
+            FoliaSonnetVisualizer(input: input)
+        case .tempera:
+            FoliaTemperaVisualizer(input: input)
+        case .lumiere:
+            FoliaLumiereVisualizer(input: input)
+        case .nebbia:
+            FoliaNebbiaVisualizer(input: input)
+        case .metaphor:
+            FoliaMetaphorVisualizer(input: input)
+        case .hanabi:
+            FoliaHanabiVisualizer(input: input)
+        case .tune:
+            FoliaTuneVisualizer(input: input)
+        case .machi:
+            FoliaMachiVisualizer(input: input)
         }
     }
 
@@ -654,7 +716,7 @@ private struct FoliaSubtitleStageLayer: View {
 
     var body: some View {
         let _ = seekRevision
-        if !document.isEmpty && preferences.mode != .pendolo {
+        if !document.isEmpty && !preferences.mode.rendersOwnSubtitles {
             TimelineView(.animation(minimumInterval: 0.25, paused: isPaused)) { timeline in
                 let rawPlayback = playbackTimeProvider(timeline.date)
                 let playbackTime = max(0, rawPlayback + lyricsAdvanceTime)

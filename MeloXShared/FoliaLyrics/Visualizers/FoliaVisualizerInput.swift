@@ -19,6 +19,18 @@ struct FoliaVisualizerInput {
     let claddaghEllipseTiltDegrees: Double
     let dioramaShowsWaterReflection: Bool
     let dioramaShowsParticleField: Bool
+    let artworkURL: URL?
+    let monetMirrorsLayout: Bool
+    let monetUsesSquarePortrait: Bool
+    let monetUsesLineSpectrum: Bool
+    let cappellaShowsEmoMessages: Bool
+    let sonnetShowsOuterFrame: Bool
+    let temperaHighContrastBlocks: Bool
+    let nebbiaScene: FoliaNebbiaScene
+    let metaphorInvertColors: Bool
+    let hanabiShowsCollage: Bool
+    let tuneScene: FoliaTuneScene
+    let machiScene: FoliaMachiScene
     let coverImage: CGImage?
     let isPlaying: Bool
     let reduceMotion: Bool

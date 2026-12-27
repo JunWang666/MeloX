@@ -145,3 +145,127 @@ static inline float3 foliaSoftScreen(float3 base, float3 add) {
     float3 col = foliaLinearToSrgb(lin);
     return half4(half3(col), half(1.0));
 }
+
+static inline float foliaBayer4x4(int x, int y) {
+    int idx = (y & 3) * 4 + (x & 3);
+    const float table[16] = {
+        0.0/16.0,  8.0/16.0,  2.0/16.0, 10.0/16.0,
+       12.0/16.0,  4.0/16.0, 14.0/16.0,  6.0/16.0,
+        3.0/16.0, 11.0/16.0,  1.0/16.0,  9.0/16.0,
+       15.0/16.0,  7.0/16.0, 13.0/16.0,  5.0/16.0
+    };
+    return table[idx];
+}
+
+static inline float foliaLuma(float3 c) {
+    return dot(c, float3(0.299, 0.587, 0.114));
+}
+
+/// Folia "Nomand" (漫游) optical layer shader:
+/// 0 = Fluted Glass (纹理玻璃)
+/// 1 = Halftone Dots (半调网点)
+/// 2 = Ordered Dithering (像素抖动)
+/// 3 = Lens Distortion (镜头畸变)
+[[ stitchable ]] half4 foliaNomandLayer(
+    float2 position,
+    SwiftUI::Layer layer,
+    float2 size,
+    float time,
+    float effectKind,
+    float audioEnergy,
+    float4 bgColor,
+    float4 accentColor,
+    float4 primaryColor
+) {
+    float2 safeSize = max(size, float2(1.0));
+    float2 uv = position / safeSize;
+    float energy = clamp(audioEnergy, 0.0, 1.0);
+    float3 bg = bgColor.rgb;
+    float3 accent = accentColor.rgb;
+    float3 primary = primaryColor.rgb;
+
+    if (effectKind < 0.5) {
+        // Fluted Glass: vertical ribbed prism refraction with subtle chromatic split.
+        float ribs = 22.0;
+        float fluteX = uv.x * ribs + sin(time * 0.12) * 0.15;
+        float phase = fract(fluteX) * 6.2831853 - 3.1415926;
+        float refract = sin(phase) * (0.018 + energy * 0.008) * safeSize.x;
+        float split = (0.0035 + energy * 0.002) * safeSize.x;
+
+        float2 basePos = float2(clamp(position.x + refract, 0.0, safeSize.x), position.y);
+        float blurY = 3.5;
+        float3 sC = float3(
+            float(layer.sample(float2(clamp(basePos.x + split, 0.0, safeSize.x), basePos.y)).r),
+            float(layer.sample(basePos).g),
+            float(layer.sample(float2(clamp(basePos.x - split, 0.0, safeSize.x), basePos.y)).b)
+        );
+        float3 sU = float3(layer.sample(float2(basePos.x, clamp(basePos.y - blurY, 0.0, safeSize.y))).rgb);
+        float3 sD = float3(layer.sample(float2(basePos.x, clamp(basePos.y + blurY, 0.0, safeSize.y))).rgb);
+        float3 col = sC * 0.56 + (sU + sD) * 0.22;
+
+        float ridge = 1.0 - abs(fract(fluteX) - 0.5) * 2.0;
+        float caustic = ridge * ridge * ridge * ridge;
+        float shadow = smoothstep(0.0, 0.22, abs(fract(fluteX) - 0.5));
+        col *= mix(0.76, 1.06, shadow);
+        col += primary * caustic * (0.10 + energy * 0.05);
+        return half4(half3(clamp(col, 0.0, 1.0)), half(1.0));
+    } else if (effectKind < 1.5) {
+        // Halftone Dots: hexagonal grid screen tinted with cover & accent hues.
+        float cellSize = max(min(safeSize.x, safeSize.y) / 36.0, 6.0);
+        float rowH = cellSize * 0.8660254;
+        float row = floor(position.y / rowH);
+        float xShift = fmod(abs(row), 2.0) * cellSize * 0.5;
+        float2 cellOrigin = float2(floor((position.x - xShift) / cellSize) * cellSize + xShift, row * rowH);
+        float2 cellCenter = cellOrigin + float2(cellSize * 0.5, rowH * 0.5);
+        float2 clampedCenter = clamp(cellCenter, float2(0.0), safeSize);
+
+        float3 sampled = float3(layer.sample(clampedCenter).rgb);
+        float lum = clamp(foliaLuma(sampled) * 1.25 + energy * 0.08, 0.0, 1.0);
+        float dist = length(position - cellCenter) / (cellSize * 0.52);
+        float radius = clamp(0.18 + lum * 0.78, 0.0, 0.96);
+        float dotMask = smoothstep(radius + 0.09, radius - 0.09, dist);
+
+        float3 dotTint = mix(accent, sampled * 1.18, 0.62);
+        float3 col = mix(bg * 0.85, dotTint, dotMask);
+        return half4(half3(clamp(col, 0.0, 1.0)), half(1.0));
+    } else if (effectKind < 2.5) {
+        // Ordered Dithering: quantized pixel-art cells mapped across 4 tonal steps.
+        float pixelSize = max(floor(min(safeSize.x, safeSize.y) / 96.0), 2.0);
+        int gx = int(floor(position.x / pixelSize));
+        int gy = int(floor(position.y / pixelSize));
+        float2 cellPos = clamp((float2(float(gx), float(gy)) + 0.5) * pixelSize, float2(0.0), safeSize);
+
+        float3 sampled = float3(layer.sample(cellPos).rgb);
+        float lum = clamp(foliaLuma(sampled) * 1.15, 0.0, 1.0);
+        float bayer = foliaBayer4x4(gx, gy) - 0.5;
+        float stepped = clamp(floor((lum + bayer * 0.28) * 4.0) / 3.0, 0.0, 1.0);
+
+        float3 rampA = mix(bg * 0.72, accent, smoothstep(0.0, 0.62, stepped));
+        float3 rampB = mix(rampA, primary, smoothstep(0.55, 1.0, stepped));
+        float3 col = mix(rampB, sampled, 0.34);
+        return half4(half3(clamp(col, 0.0, 1.0)), half(1.0));
+    } else {
+        // Lens Distortion: radial cushion/barrel warp with smooth chromatic dispersion.
+        float2 centered = uv - 0.5;
+        float aspect = safeSize.x / safeSize.y;
+        float2 p = float2(centered.x * aspect, centered.y);
+        float r2 = dot(p, p);
+        float bulge = 0.26 + 0.06 * sin(time * 0.35) + energy * 0.09;
+        float warp = 1.0 + r2 * bulge;
+        float disp = (0.018 + energy * 0.012) * r2;
+
+        float2 uvR = (centered * (warp + disp)) / (1.0 + 0.28 * bulge) + 0.5;
+        float2 uvG = (centered * warp) / (1.0 + 0.28 * bulge) + 0.5;
+        float2 uvB = (centered * (warp - disp)) / (1.0 + 0.28 * bulge) + 0.5;
+
+        float3 col = float3(
+            float(layer.sample(clamp(uvR, float2(0.0), float2(1.0)) * safeSize).r),
+            float(layer.sample(clamp(uvG, float2(0.0), float2(1.0)) * safeSize).g),
+            float(layer.sample(clamp(uvB, float2(0.0), float2(1.0)) * safeSize).b)
+        );
+
+        float vignette = smoothstep(1.02, 0.22, length(p));
+        col *= mix(0.66, 1.04, vignette);
+        return half4(half3(clamp(col, 0.0, 1.0)), half(1.0));
+    }
+}

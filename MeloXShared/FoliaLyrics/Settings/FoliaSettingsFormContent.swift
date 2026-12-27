@@ -59,6 +59,14 @@ struct FoliaSettingsFormContent: View {
             Toggle("ui.folia.settings.serif_typography", isOn: $preferences.prefersSerifTypography)
             if preferences.backgroundStyle == .fluidGeometric {
                 Toggle("ui.folia.settings.geometric_particles", isOn: $preferences.showsGeometricParticles)
+            } else if preferences.backgroundStyle == .monet {
+                Toggle("ui.folia.settings.monet_bg_full", isOn: $preferences.monetBackgroundFullOverlay)
+            } else if preferences.backgroundStyle == .nomand {
+                Picker("ui.folia.settings.nomand_effect", selection: $preferences.nomandEffect) {
+                    ForEach(FoliaNomandEffect.allCases) { effect in
+                        Text(effect.title).tag(effect)
+                    }
+                }
             }
             Toggle("ui.folia.settings.keep_screen_awake", isOn: $preferences.keepsScreenAwake)
         } header: {
@@ -119,7 +127,57 @@ struct FoliaSettingsFormContent: View {
                 Toggle("ui.folia.settings.diorama_reflection", isOn: $preferences.dioramaShowsWaterReflection)
                 Toggle("ui.folia.settings.diorama_particles", isOn: $preferences.dioramaShowsParticleField)
             }
-        case .fume, .mindscape, .tilt:
+        case .monet:
+            Section("ui.folia.mode.monet") {
+                Toggle("ui.folia.settings.monet_mirror", isOn: $preferences.monetMirrorsLayout)
+                Toggle("ui.folia.settings.monet_square_portrait", isOn: $preferences.monetUsesSquarePortrait)
+                Toggle("ui.folia.settings.monet_line_spectrum", isOn: $preferences.monetUsesLineSpectrum)
+            }
+        case .cappella:
+            Section("ui.folia.mode.cappella") {
+                Toggle("ui.folia.settings.cappella_emo", isOn: $preferences.cappellaShowsEmoMessages)
+            }
+        case .sonnet:
+            Section("ui.folia.mode.sonnet") {
+                Toggle("ui.folia.settings.sonnet_frame", isOn: $preferences.sonnetShowsOuterFrame)
+            }
+        case .tempera:
+            Section("ui.folia.mode.tempera") {
+                Toggle("ui.folia.settings.tempera_high_contrast", isOn: $preferences.temperaHighContrastBlocks)
+            }
+        case .nebbia:
+            Section("ui.folia.mode.nebbia") {
+                Picker("ui.folia.settings.nebbia_scene", selection: $preferences.nebbiaScene) {
+                    ForEach(FoliaNebbiaScene.allCases) { scene in
+                        Text(scene.title).tag(scene)
+                    }
+                }
+            }
+        case .metaphor:
+            Section("ui.folia.mode.metaphor") {
+                Toggle("ui.folia.settings.metaphor_invert", isOn: $preferences.metaphorInvertColors)
+            }
+        case .hanabi:
+            Section("ui.folia.mode.hanabi") {
+                Toggle("ui.folia.settings.hanabi_collage", isOn: $preferences.hanabiShowsCollage)
+            }
+        case .tune:
+            Section("ui.folia.mode.tune") {
+                Picker("ui.folia.settings.tune_scene", selection: $preferences.tuneScene) {
+                    ForEach(FoliaTuneScene.allCases) { scene in
+                        Text(scene.title).tag(scene)
+                    }
+                }
+            }
+        case .machi:
+            Section("ui.folia.mode.machi") {
+                Picker("ui.folia.settings.machi_scene", selection: $preferences.machiScene) {
+                    ForEach(FoliaMachiScene.allCases) { scene in
+                        Text(scene.title).tag(scene)
+                    }
+                }
+            }
+        case .fume, .mindscape, .tilt, .still, .miro, .lumiere:
             EmptyView()
         }
     }
