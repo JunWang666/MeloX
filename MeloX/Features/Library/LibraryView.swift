@@ -7,6 +7,7 @@ struct LibraryView: View {
 
     @Environment(LyricsStore.self) private var lyrics
     @Environment(PlayerStore.self) private var player
+    @Environment(SceneCommandController.self) private var commandController: SceneCommandController?
 
     private let fixedPage: LibraryPage?
     private let showsNavigationTitle: Bool
@@ -103,6 +104,13 @@ struct LibraryView: View {
         .onChange(of: settings.lastLibraryPage) { _, page in
             guard fixedPage == nil,
                   settings.restoresLastLibraryPage,
+                  availablePages.contains(page),
+                  section != page else { return }
+            section = page
+        }
+        .onChange(of: commandController?.libraryPageRequestToken) {
+            guard fixedPage == nil,
+                  let page = commandController?.requestedLibraryPage,
                   availablePages.contains(page),
                   section != page else { return }
             section = page

@@ -12,6 +12,7 @@ struct NowPlayingView: View {
     @Environment(PlayerStore.self) private var player
     @Environment(AppSettings.self) private var settings
     @Environment(LyricsStore.self) private var lyricsStore
+    @Environment(SceneCommandController.self) private var commandController: SceneCommandController?
 
     @State private var pageTransition: NowPlayingTransitionCoordinator
     @State private var showsLyricsControls = true
@@ -31,11 +32,17 @@ struct NowPlayingView: View {
         pageTransition.page
     }
 
-    init(initialPage: NowPlayingPage = .artwork) {
+    init(
+        initialPage: NowPlayingPage = .artwork,
+        initialFullScreenLyrics: Bool = false
+    ) {
         _pageTransition = State(
             initialValue: NowPlayingTransitionCoordinator(
                 initialPage: initialPage
             )
+        )
+        _showsFullScreenLyrics = State(
+            initialValue: initialFullScreenLyrics && initialPage == .lyrics
         )
     }
 
@@ -244,6 +251,7 @@ struct NowPlayingView: View {
             if newPage != .lyrics {
                 showsFullScreenLyrics = false
             }
+            commandController?.activeNowPlayingPage = newPage
             if newPage == .lyrics,
                settings.lyricsStyle == .appleMusic {
                 registerAppleMusicControlsActivity()
@@ -254,6 +262,12 @@ struct NowPlayingView: View {
 
             guard settings.rememberNowPlayingPage else { return }
             settings.rememberedNowPlayingPage = newPage.rawValue
+        }
+        .onChange(of: showsFullScreenLyrics) { _, isPresented in
+            commandController?.isFullScreenLyricsPresented = isPresented
+        }
+        .onChange(of: commandController?.nowPlayingCommandToken) {
+            handlePendingMenuCommand()
         }
         .onChange(of: accessibilityVoiceOverEnabled) {
             _, voiceOverEnabled in
@@ -296,9 +310,14 @@ struct NowPlayingView: View {
         }
         .onAppear {
             resetPodcastPageIfNeeded()
+            commandController?.isNowPlayingPresented = true
+            commandController?.activeNowPlayingPage = page
+            commandController?.isFullScreenLyricsPresented = showsFullScreenLyrics
         }
         .onDisappear {
             player.dismissModeToast()
+            commandController?.isNowPlayingPresented = false
+            commandController?.isFullScreenLyricsPresented = false
         }
         .task(id: player.modeFeedbackToast?.id) {
             guard let toast = player.modeFeedbackToast else { return }
@@ -1082,6 +1101,47 @@ struct NowPlayingView: View {
 
     private func cancelAppleMusicControlsAutoHide() {
         appleMusicControlsActivityGeneration &+= 1
+    }
+
+    private func handlePendingMenuCommand() {
+        guard let command = commandController?.pendingNowPlayingCommand else {
+            return
+        }
+        let isPodcast = player.currentSong?.isPodcastProgram == true
+        switch command {
+        case .showPage(let target):
+            guard target != .lyrics || !isPodcast else { return }
+            showsFullScreenLyrics = false
+            pageSelection.wrappedValue = target
+        case .togglePage(let target):
+            guard target != .lyrics || !isPodcast else { return }
+            if page == target && !showsFullScreenLyrics {
+                pageSelection.wrappedValue = .artwork
+            } else {
+                showsFullScreenLyrics = false
+                pageSelection.wrappedValue = target
+            }
+        case .setFullScreenLyrics(let enabled):
+            guard !isPodcast else { return }
+            if enabled {
+                pageSelection.wrappedValue = .lyrics
+                showsLyricsControls = true
+                showsFullScreenLyrics = true
+            } else {
+                showsFullScreenLyrics = false
+            }
+        case .toggleFullScreenLyrics:
+            guard !isPodcast else { return }
+            if showsFullScreenLyrics {
+                showsFullScreenLyrics = false
+            } else {
+                pageSelection.wrappedValue = .lyrics
+                showsLyricsControls = true
+                showsFullScreenLyrics = true
+            }
+        case .dismiss:
+            dismiss()
+        }
     }
 
 }

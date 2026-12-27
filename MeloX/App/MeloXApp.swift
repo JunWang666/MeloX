@@ -19,6 +19,7 @@ struct MeloXApp: App {
         LyricsNotificationController
     @State private var screenAwakeCoordinator: ScreenAwakeCoordinator
     @State private var releaseNotes: AppReleaseNotesStore
+    @State private var commandRegistry = AppCommandRegistry()
     @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     init() {
@@ -101,6 +102,7 @@ struct MeloXApp: App {
                 .environment(lyricsNotifications)
                 .environment(screenAwakeCoordinator)
                 .environment(releaseNotes)
+                .environment(commandRegistry)
                 .environment(\.effectiveLyricsRefreshRate, effectiveLyricsRefreshRate)
                 .environment(\.locale, settings.appLanguage.locale)
                 .tint(.red)
@@ -126,6 +128,17 @@ struct MeloXApp: App {
                             .refreshAuthorizationStatus()
                     }
                 }
+        }
+        .commands {
+            AppMenuCommands(
+                settings: settings,
+                api: api,
+                library: library,
+                player: player,
+                floatingLyrics: floatingLyrics,
+                listenTogether: listenTogether,
+                commandRegistry: commandRegistry
+            )
         }
     }
 

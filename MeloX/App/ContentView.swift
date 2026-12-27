@@ -5,12 +5,14 @@ private struct LyricsLoadRequest: Equatable {
     let songID: Int?
     let preference: LyricSourcePreference
     let customSource: CustomLyricsSource?
+    let reloadToken: Int
 }
 
-private enum ContentSheet: String, Identifiable {
-    case settings
-
-    var id: String { rawValue }
+private struct MenuCommandAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let releaseURL: URL?
 }
 
 private enum ContentRoute: Hashable {
@@ -27,12 +29,16 @@ private struct HeartModeLaunchReadiness: Equatable {
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
+    @Environment(NeteaseAPI.self) private var api
     @Environment(PlayerStore.self) private var player
     @Environment(AppSettings.self) private var settings
     @Environment(LibraryStore.self) private var library
     @Environment(DownloadStore.self) private var downloads
     @Environment(LyricsStore.self) private var lyrics
     @Environment(FloatingLyricsController.self) private var floatingLyrics
+    @Environment(AppReleaseNotesStore.self) private var releaseNotes
+    @Environment(AppCommandRegistry.self) private var commandRegistry
 
     @State private var selectedTab: AppTab
     @State private var search = SearchTabState()
@@ -41,12 +47,18 @@ struct ContentView: View {
             ($0, NavigationPath())
         }
     )
+    @State private var commandController = SceneCommandController()
     @State private var pendingDeepLink: MusicDeepLink?
-    @State private var presentedSheet: ContentSheet?
+    @State private var presentedSheet: AppMenuSheet?
+    @State private var nowPlayingSheet: AppMenuSheet?
     @State private var playerPresentation: PlayerPresentation?
     @State private var neteaseSharePresentation: NeteaseSharePresentation?
     @State private var nowPlayingSharePresentation: NeteaseSharePresentation?
     @State private var pendingMusicRoute: MusicRoute?
+    @State private var pendingContentRoute: ContentRoute?
+    @State private var lyricsReloadToken = 0
+    @State private var menuAlert: MenuCommandAlert?
+    @State private var isOpeningClipboardSong = false
     @State private var isTabViewBottomAccessorySuppressed = false
     @State private var hasRestoredPlayback = false
     @State private var hasHandledHeartModeLaunch = false
@@ -88,8 +100,10 @@ struct ContentView: View {
         }
     }
 
-    private var mainExperience: some View {
+    private var presentedExperience: some View {
         playerAwareTabView
+            .environment(commandController)
+            .focusedSceneValue(\.sceneCommandController, commandController)
             .environment(
                 \.openMusicRoute,
                 OpenMusicRouteAction(action: openMusicRoute)
@@ -106,55 +120,95 @@ struct ContentView: View {
             )
             .fullScreenCover(
                 item: $playerPresentation,
-                onDismiss: finishPendingSongNavigation
+                onDismiss: finishPendingNavigation
             ) { destination in
-                switch destination {
-                case .nowPlaying(let initialPage):
-                    NowPlayingView(initialPage: initialPage)
-                        .environment(
-                            \.openMusicRoute,
-                            OpenMusicRouteAction(action: openMusicRoute)
-                        )
-                        .environment(
-                            \.openNeteaseShare,
-                            OpenNeteaseShareAction { presentation in
-                                presentNeteaseShare(
-                                    presentation,
-                                    fromNowPlaying: true
-                                )
-                            }
-                        )
-                        .sheet(item: $nowPlayingSharePresentation) {
-                            presentation in
-                            NeteaseShareSheet(presentation: presentation)
-                        }
-                        .presentationBackground(.clear)
-                        .presentationContentInteraction(.resizes)
-                        .navigationTransition(
-                            .zoom(
-                                sourceID: playerTransitionID,
-                                in: playerTransitionNamespace
-                            )
-                        )
-                }
+                nowPlayingCoverContent(for: destination)
             }
             .sheet(item: $neteaseSharePresentation) { presentation in
                 NeteaseShareSheet(presentation: presentation)
+                    .environment(commandController)
+                    .focusedSceneValue(\.sceneCommandController, commandController)
             }
-            .sheet(item: $presentedSheet) { destination in
-                switch destination {
-                case .settings:
-                    NavigationStack {
-                        SettingsView()
-                            .musicDestinations(
-                                in: musicNavigationNamespace
-                            )
-                    }
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.hidden)
-                    .presentationCornerRadius(32)
+            .sheet(item: $presentedSheet) { sheet in
+                menuSheetContent(for: sheet)
+                    .environment(commandController)
+                    .focusedSceneValue(\.sceneCommandController, commandController)
+            }
+            .alert(
+                menuAlert?.title ?? "",
+                isPresented: menuAlertBinding(forNowPlaying: false)
+            ) {
+                menuAlertActions
+            } message: {
+                Text(menuAlert?.message ?? "")
+            }
+            .overlay {
+                if isOpeningClipboardSong {
+                    ProgressView("ui.clipboard.opening_song")
+                        .padding()
+                        .background(
+                            .regularMaterial,
+                            in: .rect(cornerRadius: 14)
+                        )
+                        .accessibilityLabel("ui.clipboard.opening_song_accessibility")
                 }
             }
+    }
+
+    @ViewBuilder
+    private func nowPlayingCoverContent(for destination: PlayerPresentation) -> some View {
+        switch destination {
+        case .nowPlaying(let initialPage, let initialFullScreenLyrics):
+            NowPlayingView(
+                initialPage: initialPage,
+                initialFullScreenLyrics: initialFullScreenLyrics
+            )
+            .environment(commandController)
+            .focusedSceneValue(\.sceneCommandController, commandController)
+            .environment(
+                \.openMusicRoute,
+                OpenMusicRouteAction(action: openMusicRoute)
+            )
+            .environment(
+                \.openNeteaseShare,
+                OpenNeteaseShareAction { presentation in
+                    presentNeteaseShare(
+                        presentation,
+                        fromNowPlaying: true
+                    )
+                }
+            )
+            .sheet(item: $nowPlayingSharePresentation) { presentation in
+                NeteaseShareSheet(presentation: presentation)
+                    .environment(commandController)
+                    .focusedSceneValue(\.sceneCommandController, commandController)
+            }
+            .sheet(item: $nowPlayingSheet) { sheet in
+                menuSheetContent(for: sheet)
+                    .environment(commandController)
+                    .focusedSceneValue(\.sceneCommandController, commandController)
+            }
+            .alert(
+                menuAlert?.title ?? "",
+                isPresented: menuAlertBinding(forNowPlaying: true)
+            ) {
+                menuAlertActions
+            } message: {
+                Text(menuAlert?.message ?? "")
+            }
+            .presentationBackground(.clear)
+            .presentationContentInteraction(.resizes)
+            .navigationTransition(
+                .zoom(
+                    sourceID: playerTransitionID,
+                    in: playerTransitionNamespace
+                )
+            )
+        }
+    }
+
+    private var lifecycleExperience: some View {
+        presentedExperience
             .task {
                 await player.restore()
                 guard !Task.isCancelled else { return }
@@ -171,7 +225,8 @@ struct ContentView: View {
             }
             .task(id: LyricsLoadRequest(
                 songID: player.currentSong?.id, preference: settings.lyricsSourcePreference,
-                customSource: settings.lyricsSourcePreference == .custom ? settings.customLyrics.selected : nil
+                customSource: settings.lyricsSourcePreference == .custom ? settings.customLyrics.selected : nil,
+                reloadToken: lyricsReloadToken
             )) { await synchronizeLyrics() }
             .task {
                 await floatingLyrics.monitor()
@@ -195,13 +250,24 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             }
             .onAppear {
-                guard usesTabletNavigation,
-                      settings.restoresLastSelectedTab,
-                      navigationTabs.contains(settings.lastSelectedTab) else { return }
-                selectedTab = settings.lastSelectedTab
+                configureCommandController()
+                commandRegistry.activate(commandController)
+                if usesTabletNavigation,
+                   settings.restoresLastSelectedTab,
+                   navigationTabs.contains(settings.lastSelectedTab) {
+                    selectedTab = settings.lastSelectedTab
+                }
+                syncCommandControllerNavigationState()
+            }
+            .onDisappear {
+                commandRegistry.unregister(commandController)
             }
             .onChange(of: selectedTab) { _, tab in
                 settings.lastSelectedTab = tab
+                syncCommandControllerNavigationState()
+            }
+            .onChange(of: navigationPaths[selectedTab]?.count ?? 0) {
+                syncCommandControllerNavigationState()
             }
             .onChange(of: navigationTabs) { _, tabs in
                 guard !tabs.contains(selectedTab) else { return }
@@ -219,6 +285,7 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 player.refreshLyricsNotification()
                 guard phase == .active else { return }
+                commandRegistry.activate(commandController)
                 player.refreshLyricsLiveActivity()
             }
             .onChange(of: floatingLyrics.restorationRequestID) {
@@ -234,6 +301,10 @@ struct ContentView: View {
                     floatingLyrics.completeRestoration(success: true)
                 }
             }
+    }
+
+    private var mainExperience: some View {
+        lifecycleExperience
             .alert(
                 "ui.error.playback.title",
                 isPresented: Binding(
@@ -488,7 +559,7 @@ struct ContentView: View {
         .defaultAdaptableTabBarPlacement(usesTabletNavigation ? .sidebar : .automatic)
         .tabViewSidebarBottomBar {
             SidebarAccountButton(accessibilityLabel: accountToolbarAccessibilityLabel) {
-                presentedSheet = .settings
+                presentedSheet = .settings()
             } label: {
                 HStack(spacing: 10) {
                     accountToolbarLabel
@@ -590,7 +661,7 @@ struct ContentView: View {
 
             if !usesTabletNavigation {
                 Button {
-                    presentedSheet = .settings
+                    presentedSheet = .settings()
                 } label: {
                     accountToolbarLabel
                 }
@@ -694,10 +765,15 @@ struct ContentView: View {
         }
     }
 
-    private func finishPendingSongNavigation() {
-        guard let route = pendingMusicRoute else { return }
-        pendingMusicRoute = nil
-        navigate(to: route)
+    private func finishPendingNavigation() {
+        if let route = pendingMusicRoute {
+            pendingMusicRoute = nil
+            navigate(to: route)
+        }
+        if let contentRoute = pendingContentRoute {
+            pendingContentRoute = nil
+            navigate(to: contentRoute, in: selectedTab)
+        }
     }
 
     private func navigate(
@@ -713,5 +789,516 @@ struct ContentView: View {
         var path = navigationPaths[selectedTab] ?? NavigationPath()
         path.append(route)
         navigationPaths[selectedTab] = path
+    }
+
+    // MARK: - Menu Bar Commands
+
+    private func configureCommandController() {
+        commandController.onSelectTab = { [self] tab in
+            selectTab(tab)
+        }
+        commandController.onOpenSearch = { [self] in
+            openSearchFromMenu()
+        }
+        commandController.onOpenLibraryPage = { [self] page in
+            openLibraryPage(page)
+        }
+        commandController.onOpenMusicRoute = { [self] route in
+            openMusicRoute(route)
+        }
+        commandController.onOpenPrivateMessages = { [self] in
+            openContentRoute(.privateMessages)
+        }
+        commandController.onOpenSongRecognition = { [self] in
+            openContentRoute(.songRecognition)
+        }
+        commandController.onNavigateBack = { [self] in
+            navigateBack()
+        }
+        commandController.onPopToRoot = { [self] in
+            popToRoot()
+        }
+        commandController.onPresentSheet = { [self] sheet in
+            presentMenuSheet(sheet)
+        }
+        commandController.onPresentNeteaseShare = { [self] presentation in
+            presentNeteaseShare(
+                presentation,
+                fromNowPlaying: playerPresentation != nil
+            )
+        }
+        commandController.onToggleNowPlaying = { [self] in
+            toggleNowPlaying()
+        }
+        commandController.onToggleNowPlayingPage = { [self] page in
+            toggleNowPlayingPage(page)
+        }
+        commandController.onToggleFullScreenLyrics = { [self] in
+            toggleFullScreenLyrics()
+        }
+        commandController.onOpenClipboardLink = { [self] in
+            openClipboardLink()
+        }
+        commandController.onCheckForUpdates = { [self] in
+            checkForUpdatesFromMenu()
+        }
+        commandController.onStartHeartMode = { [self] in
+            startHeartModeFromMenu()
+        }
+        commandController.onStartPrivateRoaming = { [self] in
+            startPrivateRoamingFromMenu()
+        }
+        commandController.onStartSimilarSongs = { [self] in
+            startSimilarSongsFromMenu()
+        }
+        commandController.onRefreshLyrics = { [self] in
+            lyricsReloadToken &+= 1
+        }
+    }
+
+    private func syncCommandControllerNavigationState() {
+        commandController.selectedTab = selectedTab
+        commandController.canNavigateBack = !(navigationPaths[selectedTab]?.isEmpty ?? true)
+    }
+
+    private func selectTab(_ tab: AppTab) {
+        playerPresentation = nil
+        guard navigationTabs.contains(tab) else { return }
+        if tab == .search {
+            navigationPaths[.search] = NavigationPath()
+            search.isPresented = true
+        }
+        selectedTab = tab
+    }
+
+    private func openSearchFromMenu() {
+        playerPresentation = nil
+        selectedTab = .search
+        navigationPaths[.search] = NavigationPath()
+        search.isPresented = true
+    }
+
+    private func openLibraryPage(_ page: LibraryPage) {
+        playerPresentation = nil
+        let tab = AppTab(libraryPage: page)
+        if navigationTabs.contains(tab) {
+            selectedTab = tab
+        } else if navigationTabs.contains(.library) {
+            selectedTab = .library
+            settings.lastLibraryPage = page
+            commandController.requestLibraryPage(page)
+        } else if navigationTabs.contains(.home) {
+            selectedTab = .home
+            settings.lastLibraryPage = page
+            commandController.requestLibraryPage(page)
+        }
+    }
+
+    private func openContentRoute(_ route: ContentRoute) {
+        guard playerPresentation == nil else {
+            pendingContentRoute = route
+            playerPresentation = nil
+            return
+        }
+        navigate(to: route, in: selectedTab)
+    }
+
+    private func navigateBack() {
+        guard playerPresentation == nil else { return }
+        var path = navigationPaths[selectedTab] ?? NavigationPath()
+        guard !path.isEmpty else { return }
+        path.removeLast()
+        navigationPaths[selectedTab] = path
+    }
+
+    private func popToRoot() {
+        guard playerPresentation == nil else { return }
+        navigationPaths[selectedTab] = NavigationPath()
+    }
+
+    private func toggleNowPlaying() {
+        if playerPresentation != nil {
+            playerPresentation = nil
+        } else if player.currentSong != nil {
+            presentPlayer()
+        }
+    }
+
+    private func toggleNowPlayingPage(_ page: NowPlayingPage) {
+        guard player.currentSong != nil else { return }
+        guard page != .lyrics || player.currentSong?.isPodcastProgram != true else { return }
+        if playerPresentation != nil {
+            commandController.sendNowPlayingCommand(.togglePage(page))
+        } else {
+            presentPlayer(page: page)
+        }
+    }
+
+    private func toggleFullScreenLyrics() {
+        guard let song = player.currentSong, !song.isPodcastProgram else { return }
+        if playerPresentation != nil {
+            commandController.sendNowPlayingCommand(.toggleFullScreenLyrics)
+        } else {
+            playerPresentation = .nowPlaying(initialPage: .lyrics, initialFullScreenLyrics: true)
+        }
+    }
+
+    private func presentMenuSheet(_ sheet: AppMenuSheet) {
+        if playerPresentation != nil {
+            if nowPlayingSheet != nil, nowPlayingSheet?.id != sheet.id {
+                nowPlayingSheet = nil
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(140))
+                    nowPlayingSheet = sheet
+                }
+            } else {
+                nowPlayingSheet = sheet
+            }
+        } else {
+            if presentedSheet != nil, presentedSheet?.id != sheet.id {
+                presentedSheet = nil
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(140))
+                    presentedSheet = sheet
+                }
+            } else {
+                presentedSheet = sheet
+            }
+        }
+    }
+
+    private func openClipboardLink() {
+        guard let text = UIPasteboard.general.string,
+              let link = NeteaseMusicLinkParser.parse(text) else {
+            menuAlert = MenuCommandAlert(
+                title: L10n.string("ui.clipboard.title"),
+                message: L10n.string("ui.menu.clipboard.no_link"),
+                releaseURL: nil
+            )
+            return
+        }
+
+        switch link {
+        case .listenTogether(let invitation):
+            presentMenuSheet(.listenTogether(invitationText: invitation.invitationText))
+        case .song(let id):
+            guard !isOpeningClipboardSong else { return }
+            isOpeningClipboardSong = true
+            Task { @MainActor in
+                defer { isOpeningClipboardSong = false }
+                do {
+                    let songs = try await api.songDetails(ids: [id])
+                    try Task.checkCancellation()
+                    guard let song = songs.first else {
+                        menuAlert = MenuCommandAlert(
+                            title: L10n.string("ui.clipboard.error.title"),
+                            message: L10n.string("ui.clipboard.error.song_not_found"),
+                            releaseURL: nil
+                        )
+                        return
+                    }
+                    openMusicRoute(.song(song))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    menuAlert = MenuCommandAlert(
+                        title: L10n.string("ui.clipboard.error.title"),
+                        message: error.localizedDescription,
+                        releaseURL: nil
+                    )
+                }
+            }
+        }
+    }
+
+    private func checkForUpdatesFromMenu() {
+        Task { @MainActor in
+            do {
+                let result = try await AppUpdateService.checkLatestRelease(
+                    currentVersion: Bundle.main.appReleaseVersion
+                )
+                if result.hasUpdate {
+                    menuAlert = MenuCommandAlert(
+                        title: L10n.string("ui.about.update_available.title"),
+                        message: L10n.format(
+                            "ui.about.update_available.message",
+                            result.currentVersion,
+                            result.latestVersion
+                        ),
+                        releaseURL: result.releaseURL
+                    )
+                } else {
+                    menuAlert = MenuCommandAlert(
+                        title: L10n.string("ui.about.up_to_date.title"),
+                        message: L10n.format(
+                            "ui.about.up_to_date.message",
+                            result.currentVersion
+                        ),
+                        releaseURL: nil
+                    )
+                }
+            } catch {
+                menuAlert = MenuCommandAlert(
+                    title: L10n.string("ui.about.update_check_failed.title"),
+                    message: error.localizedDescription,
+                    releaseURL: nil
+                )
+            }
+        }
+    }
+
+    private func startHeartModeFromMenu() {
+        guard !player.isListenTogetherSessionActive else { return }
+        guard library.isLoggedIn else {
+            menuAlert = MenuCommandAlert(
+                title: L10n.string("ui.error.operation_failed.title"),
+                message: L10n.string("ui.home.error.login_required"),
+                releaseURL: nil
+            )
+            return
+        }
+        guard let playlistID = library.likedPlaylistID,
+              let seedSongID = library.randomHeartModeSeedSongID() else {
+            menuAlert = MenuCommandAlert(
+                title: L10n.string("ui.error.operation_failed.title"),
+                message: L10n.string("ui.home.error.liked_songs_required"),
+                releaseURL: nil
+            )
+            return
+        }
+
+        Task { @MainActor in
+            do {
+                try await player.playHeartMode(
+                    playlistID: playlistID,
+                    seedSongID: seedSongID
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                menuAlert = MenuCommandAlert(
+                    title: L10n.string("ui.error.operation_failed.title"),
+                    message: error.localizedDescription,
+                    releaseURL: nil
+                )
+            }
+        }
+    }
+
+    private func startPrivateRoamingFromMenu() {
+        guard !player.isListenTogetherSessionActive else { return }
+        guard library.isLoggedIn else {
+            menuAlert = MenuCommandAlert(
+                title: L10n.string("ui.error.operation_failed.title"),
+                message: L10n.string("ui.home.error.login_required"),
+                releaseURL: nil
+            )
+            return
+        }
+
+        Task { @MainActor in
+            do {
+                let songs = try await api.personalFM(
+                    mode: .explore,
+                    limit: 30
+                )
+                guard !songs.isEmpty else {
+                    menuAlert = MenuCommandAlert(
+                        title: L10n.string("ui.error.operation_failed.title"),
+                        message: L10n.string("ui.home.error.no_playable_recommendations"),
+                        releaseURL: nil
+                    )
+                    return
+                }
+                await player.startPrivateRoaming(with: songs)
+            } catch is CancellationError {
+                return
+            } catch {
+                menuAlert = MenuCommandAlert(
+                    title: L10n.string("ui.error.operation_failed.title"),
+                    message: error.localizedDescription,
+                    releaseURL: nil
+                )
+            }
+        }
+    }
+
+    private func startSimilarSongsFromMenu() {
+        guard let currentSong = player.currentSong,
+              !currentSong.isPodcastProgram else {
+            menuAlert = MenuCommandAlert(
+                title: L10n.string("ui.error.operation_failed.title"),
+                message: L10n.string("ui.home.error.current_song_required"),
+                releaseURL: nil
+            )
+            return
+        }
+
+        Task { @MainActor in
+            do {
+                let songs = try await api.similarSongs(
+                    id: currentSong.id,
+                    limit: 50
+                )
+                guard !songs.isEmpty else {
+                    menuAlert = MenuCommandAlert(
+                        title: L10n.string("ui.error.operation_failed.title"),
+                        message: L10n.string("ui.home.error.no_playable_recommendations"),
+                        releaseURL: nil
+                    )
+                    return
+                }
+                await player.playAll(songs)
+            } catch is CancellationError {
+                return
+            } catch {
+                menuAlert = MenuCommandAlert(
+                    title: L10n.string("ui.error.operation_failed.title"),
+                    message: error.localizedDescription,
+                    releaseURL: nil
+                )
+            }
+        }
+    }
+
+    private func menuAlertBinding(forNowPlaying: Bool) -> Binding<Bool> {
+        Binding(
+            get: {
+                menuAlert != nil && (playerPresentation != nil) == forNowPlaying
+            },
+            set: { isPresented in
+                if !isPresented {
+                    menuAlert = nil
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var menuAlertActions: some View {
+        if let releaseURL = menuAlert?.releaseURL {
+            Button("ui.about.open_release_page") {
+                openURL(releaseURL)
+                menuAlert = nil
+            }
+            Button("ui.common.ok", role: .cancel) {
+                menuAlert = nil
+            }
+        } else {
+            Button("ui.common.ok", role: .cancel) {
+                menuAlert = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menuSheetContent(for sheet: AppMenuSheet) -> some View {
+        switch sheet {
+        case .settings(let initialRoute):
+            SettingsSheetContainer(
+                initialRoute: initialRoute,
+                musicNavigationNamespace: musicNavigationNamespace
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
+            .presentationCornerRadius(32)
+        case .login:
+            DismissibleSheetStack {
+                NeteaseLoginView()
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        case .about:
+            DismissibleSheetStack {
+                AboutView()
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        case .releaseNotes:
+            DismissibleSheetStack {
+                ReleaseNotesView(
+                    releaseNotes: releaseNotes.currentReleaseNotes,
+                    currentVersion: releaseNotes.currentVersion
+                )
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        case .newPlaylist:
+            PlaylistCreationSheet { name, isPrivate in
+                try await library.createPlaylist(name: name, isPrivate: isPrivate)
+            }
+            .presentationDetents([.medium])
+        case .sleepTimer:
+            PlaybackSleepTimerSheet()
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        case .listenTogether(let invitationText):
+            ListenTogetherView(invitationText: invitationText)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        case .equalizer:
+            DismissibleSheetStack(closePlacement: .cancellationAction) {
+                EqualizerSettingsView()
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        case .addToPlaylist(let song):
+            AddToPlaylistSheet(song: song)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        case .songComments(let song):
+            SongCommentsSheet(song: song)
+        case .songWiki(let song):
+            SongWikiSheet(song: song)
+        case .systemShare(let url):
+            SystemShareSheet(activityItems: [url])
+        }
+    }
+}
+
+private struct SettingsSheetContainer: View {
+    let musicNavigationNamespace: Namespace.ID
+    @State private var path: NavigationPath
+
+    init(
+        initialRoute: SettingsRoute?,
+        musicNavigationNamespace: Namespace.ID
+    ) {
+        self.musicNavigationNamespace = musicNavigationNamespace
+        var initialPath = NavigationPath()
+        if let initialRoute {
+            initialPath.append(initialRoute)
+        }
+        _path = State(initialValue: initialPath)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SettingsView()
+                .musicDestinations(in: musicNavigationNamespace)
+        }
+    }
+}
+
+private struct DismissibleSheetStack<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var closePlacement: ToolbarItemPlacement = .topBarTrailing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        NavigationStack {
+            content()
+                .toolbar {
+                    ToolbarItem(placement: closePlacement) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("ui.common.close")
+                    }
+                }
+        }
     }
 }

@@ -234,11 +234,12 @@ extension EnvironmentValues {
 }
 
 enum PlayerPresentation: Hashable, Identifiable {
-    case nowPlaying(initialPage: NowPlayingPage)
+    case nowPlaying(initialPage: NowPlayingPage, initialFullScreenLyrics: Bool = false)
 
     var id: String {
         switch self {
-        case .nowPlaying(let page): "now-playing-\(page.rawValue)"
+        case .nowPlaying(let page, let fullScreen):
+            "now-playing-\(page.rawValue)-\(fullScreen)"
         }
     }
 }
