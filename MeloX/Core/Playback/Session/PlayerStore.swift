@@ -397,6 +397,7 @@ final class PlayerStore {
 
     #if DEBUG
     func loadDesignPreviewState(
+        isPlaying: Bool = false,
         karaokeEnabled: Bool = false,
         karaokeVocalLevel: Float = 0.35,
         karaokeStatus: KaraokeVocalStatus = .idle
@@ -409,7 +410,7 @@ final class PlayerStore {
         duration = 214
         progress = 36
         reanchorPlaybackTimeline(to: progress, rate: 0)
-        isPlaying = false
+        self.isPlaying = isPlaying
         isLoading = false
         isKaraokeEnabled = karaokeEnabled
         self.karaokeVocalLevel = min(max(karaokeVocalLevel, 0), 1)

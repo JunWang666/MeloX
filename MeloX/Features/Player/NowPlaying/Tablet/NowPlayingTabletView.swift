@@ -72,6 +72,7 @@ struct NowPlayingTabletView: View {
                 cornerAvoidance: cornerAvoidance,
                 onDismiss: onDismiss
             )
+            .zIndex(10)
 
             HStack(alignment: .top, spacing: layout.columnSpacing) {
                 ScrollView {
@@ -79,9 +80,9 @@ struct NowPlayingTabletView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
                 .frame(width: layout.playerWidth)
                 .frame(maxHeight: .infinity)
-                .clipped()
 
                 VStack(spacing: 0) {
                     let buttonDiameter: CGFloat = layout.panelWidth < 360 ? 38 : 42

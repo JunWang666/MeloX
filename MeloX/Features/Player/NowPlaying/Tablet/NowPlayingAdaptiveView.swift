@@ -48,7 +48,7 @@ struct NowPlayingAdaptiveView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
-            .clipped()
+            .scrollClipDisabled()
         }
     }
 

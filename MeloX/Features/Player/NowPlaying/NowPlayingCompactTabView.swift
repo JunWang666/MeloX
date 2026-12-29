@@ -34,6 +34,7 @@ struct NowPlayingCompactTabView: View {
                     cornerAvoidance: cornerAvoidance,
                     onDismiss: onDismiss
                 )
+                .zIndex(10)
 
                 if page != .artwork {
                     NowPlayingCompactSongHeader(song: song) {
@@ -59,6 +60,8 @@ struct NowPlayingCompactTabView: View {
                         && proxy.size.width > proxy.size.height * 1.15
                         && contentHeight < 440
 
+                    let shadowOutset: CGFloat = 64
+
                     ZStack {
                         playbackTab(
                             in: CGSize(width: contentWidth, height: contentHeight),
@@ -66,6 +69,13 @@ struct NowPlayingCompactTabView: View {
                             horizontalPadding: horizontalPadding
                         )
                         .frame(width: contentWidth, height: contentHeight)
+                        .padding(.top, shadowOutset)
+                        .padding(.horizontal, shadowOutset)
+                        .padding(.bottom, isCompactLandscape ? shadowOutset : 0)
+                        .clipped()
+                        .padding(.top, -shadowOutset)
+                        .padding(.horizontal, -shadowOutset)
+                        .padding(.bottom, isCompactLandscape ? -shadowOutset : 0)
                         .opacity(page == .artwork ? 1 : 0)
                         .allowsHitTesting(page == .artwork)
                         .accessibilityHidden(page != .artwork)
@@ -74,24 +84,26 @@ struct NowPlayingCompactTabView: View {
                             if settings.lyricsStyle == .appleMusic {
                                 lyricsTab(horizontalPadding: horizontalPadding)
                                     .frame(width: contentWidth, height: contentHeight)
+                                    .clipped()
                                     .opacity(page == .lyrics ? 1 : 0)
                                     .allowsHitTesting(page == .lyrics)
                                     .accessibilityHidden(page != .lyrics)
                             } else if page == .lyrics {
                                 lyricsTab(horizontalPadding: horizontalPadding)
                                     .frame(width: contentWidth, height: contentHeight)
+                                    .clipped()
                                     .transition(.opacity)
                             }
                         }
 
                         queueTab(horizontalPadding: horizontalPadding)
                             .frame(width: contentWidth, height: contentHeight)
+                            .clipped()
                             .opacity(page == .queue ? 1 : 0)
                             .allowsHitTesting(page == .queue)
                             .accessibilityHidden(page != .queue)
                     }
                     .frame(width: contentWidth, height: contentHeight)
-                    .clipped()
                     .animation(
                         accessibilityReduceMotion ? nil : .easeInOut(duration: 0.22),
                         value: page
@@ -151,6 +163,7 @@ struct NowPlayingCompactTabView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
+        .scrollClipDisabled()
         .padding(.horizontal, isCompactLandscape ? horizontalPadding : 0)
     }
 

@@ -12,6 +12,7 @@ struct BatchSnapshotScenario: Identifiable {
     var showsWindowChrome: Bool = false
     var fullScreenLyrics: Bool = false
     var foliaExpanded: Bool = false
+    var isPlaying: Bool = false
     var karaokeEnabled: Bool = false
     var karaokeLevel: Float = 0.35
     var karaokeProgress: Double? = nil
@@ -20,6 +21,7 @@ struct BatchSnapshotScenario: Identifiable {
     static let all: [BatchSnapshotScenario] = [
         // iPhone (393×852)
         .init(id: "iphone-artwork", group: "iPhone (393×852)", label: "Artwork", size: CGSize(width: 393, height: 852), page: .artwork),
+        .init(id: "iphone-artwork-playing", group: "iPhone (393×852)", label: "Artwork (Playing)", size: CGSize(width: 393, height: 852), page: .artwork, isPlaying: true),
         .init(id: "iphone-lyrics", group: "iPhone (393×852)", label: "Lyrics", size: CGSize(width: 393, height: 852), page: .lyrics),
         .init(id: "iphone-queue", group: "iPhone (393×852)", label: "Queue", size: CGSize(width: 393, height: 852), page: .queue),
         .init(id: "iphone-karaoke", group: "iPhone (393×852)", label: "Karaoke Expanded + Toast", size: CGSize(width: 393, height: 852), page: .lyrics, karaokeEnabled: true, karaokeLevel: 0.35, karaokeProgress: 0.42, karaokeExpanded: true),
@@ -52,6 +54,7 @@ struct BatchSnapshotScenario: Identifiable {
         .init(id: "ipad-720x520-queue", group: "iPadOS Window Sizes", label: "720×520 · Min Split Queue", size: CGSize(width: 720, height: 520), page: .queue, showsWindowChrome: true),
 
         // iPadOS Fullscreen (1194×834)
+        .init(id: "ipad-1194x834-playing", group: "iPadOS Fullscreen (1194×834)", label: "Split · Playing (Full Artwork Shadow)", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true, isPlaying: true),
         .init(id: "ipad-1194x834-lyrics", group: "iPadOS Fullscreen (1194×834)", label: "Split · Lyrics", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true),
         .init(id: "ipad-1194x834-queue", group: "iPadOS Fullscreen (1194×834)", label: "Split · Queue", size: CGSize(width: 1194, height: 834), page: .queue, showsWindowChrome: true),
         .init(id: "ipad-1194x834-karaoke", group: "iPadOS Fullscreen (1194×834)", label: "Split · Karaoke Expanded + Toast", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true, karaokeEnabled: true, karaokeLevel: 0.35, karaokeProgress: 0.52, karaokeExpanded: true),
@@ -152,6 +155,7 @@ struct NowPlayingBatchSnapshotHostView: View {
             }()
 
             player.loadDesignPreviewState(
+                isPlaying: scenario.isPlaying,
                 karaokeEnabled: scenario.karaokeEnabled,
                 karaokeVocalLevel: scenario.karaokeLevel,
                 karaokeStatus: karaokeStatus
