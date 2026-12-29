@@ -268,6 +268,50 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
         return trimmed.allSatisfy { trailing.contains($0) }
     }
 
+    private static func isWordJoinChar(_ char: Character?) -> Bool {
+        guard let char else { return false }
+        return char.isLetter || char.isNumber || char == "'" || char == "’"
+    }
+
+    private static func reinsertWhitespaceFromLineText(
+        syllables: [LyricSyllable],
+        trimmedText: String
+    ) -> [LyricSyllable] {
+        let textChars = Array(trimmedText)
+        var textIdx = 0
+        var updated: [LyricSyllable] = []
+        updated.reserveCapacity(syllables.count)
+
+        for syllable in syllables {
+            for ch in syllable.text where !ch.isWhitespace {
+                guard textIdx < textChars.count, textChars[textIdx] == ch else {
+                    return syllables
+                }
+                textIdx += 1
+            }
+
+            var trailingSpace = false
+            while textIdx < textChars.count, textChars[textIdx].isWhitespace {
+                trailingSpace = true
+                textIdx += 1
+            }
+
+            if trailingSpace && textIdx < textChars.count {
+                updated.append(
+                    LyricSyllable(
+                        text: syllable.text + " ",
+                        startTime: syllable.startTime,
+                        endTime: syllable.endTime
+                    )
+                )
+            } else {
+                updated.append(syllable)
+            }
+        }
+
+        return textIdx == textChars.count ? updated : syllables
+    }
+
     private static func buildWordsAndGraphemes(
         line: LyricLine,
         trimmedText: String,
@@ -277,28 +321,47 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
     ) -> ([FoliaWord], [FoliaGrapheme]) {
         guard !trimmedText.isEmpty else { return ([], []) }
 
-        let rawChunks: [(text: String, start: TimeInterval, end: TimeInterval)]
+        typealias RawChunk = (
+            text: String,
+            start: TimeInterval,
+            end: TimeInterval,
+            hasPrecedingWhitespace: Bool,
+            hasTrailingWhitespace: Bool
+        )
+
+        let rawChunks: [RawChunk]
 
         if !line.syllables.isEmpty {
-            // Merge sticky trailing punctuation onto the previous syllable.
+            let syllablesHaveWhitespace = line.syllables.contains {
+                $0.text.contains(where: \.isWhitespace)
+            }
+            let sourceSyllables = (!syllablesHaveWhitespace && trimmedText.contains(where: \.isWhitespace))
+                ? reinsertWhitespaceFromLineText(syllables: line.syllables, trimmedText: trimmedText)
+                : line.syllables
+
+            // Merge sticky trailing punctuation and adjacent Latin syllables into natural words.
             var merged: [(text: String, start: TimeInterval, end: TimeInterval)] = []
-            for syllable in line.syllables {
+            for syllable in sourceSyllables {
                 let text = syllable.text
                 guard !text.isEmpty else { continue }
                 let sStart = max(syllable.startTime, lineStart)
                 let sEnd = max(syllable.endTime, sStart + 0.04)
-                if isStickyPunctuation(text), !merged.isEmpty {
+                let trimmedPiece = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                if isStickyPunctuation(text), !merged.isEmpty, text.first?.isWhitespace != true {
                     let prev = merged.removeLast()
                     merged.append((prev.text + text, prev.start, max(prev.end, sEnd)))
                 } else if !merged.isEmpty,
-                          !text.contains(" "),
-                          !merged[merged.count - 1].text.hasSuffix(" "),
+                          !trimmedPiece.isEmpty,
+                          text.first?.isWhitespace != true,
+                          !trimmedPiece.contains(where: \.isWhitespace),
+                          merged[merged.count - 1].text.last?.isWhitespace != true,
                           !containsCJK(text),
                           !containsCJK(merged[merged.count - 1].text),
                           merged[merged.count - 1].text.count < 16 {
-                    // Combine single-letter Latin syllables into natural words if tightly adjacent.
+                    // Combine Latin syllables (including trailing-space final syllables and contractions) into words.
                     let prev = merged.removeLast()
-                    if sStart - prev.end <= 0.16 && prev.text.last?.isLetter == true && text.first?.isLetter == true {
+                    if sStart - prev.end <= 0.16 && isWordJoinChar(prev.text.last) && isWordJoinChar(text.first) {
                         merged.append((prev.text + text, prev.start, max(prev.end, sEnd)))
                     } else {
                         merged.append(prev)
@@ -308,11 +371,19 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
                     merged.append((text, sStart, sEnd))
                 }
             }
-            rawChunks = merged
+            rawChunks = merged.map { chunk in
+                (
+                    text: chunk.text,
+                    start: chunk.start,
+                    end: chunk.end,
+                    hasPrecedingWhitespace: chunk.text.first?.isWhitespace == true,
+                    hasTrailingWhitespace: chunk.text.last?.isWhitespace == true
+                )
+            }
         } else {
-            let tokens = segmentPlainText(trimmedText)
+            let tokens = segmentPlainTextWithSpacing(trimmedText)
             let weights = tokens.map { token -> Double in
-                let trimmed = token.trimmingCharacters(in: .whitespaces)
+                let trimmed = token.text.trimmingCharacters(in: .whitespaces)
                 if trimmed.isEmpty { return 0.1 }
                 return containsCJK(trimmed) ? Double(max(trimmed.count, 1)) * 1.15 : Double(max(trimmed.count, 1)) * 0.62
             }
@@ -321,7 +392,13 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
             var cursor = lineStart
             rawChunks = zip(tokens, weights).map { token, weight in
                 let chunkDuration = span * (weight / totalWeight)
-                let chunk = (token, cursor, cursor + max(chunkDuration, 0.03))
+                let chunk: RawChunk = (
+                    text: token.text,
+                    start: cursor,
+                    end: cursor + max(chunkDuration, 0.03),
+                    hasPrecedingWhitespace: token.hasPrecedingWhitespace,
+                    hasTrailingWhitespace: false
+                )
                 cursor += chunkDuration
                 return chunk
             }
@@ -329,11 +406,38 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
 
         var words: [FoliaWord] = []
         var allGraphemes: [FoliaGrapheme] = []
+        var pendingSpace: (start: TimeInterval, end: TimeInterval)? = nil
         words.reserveCapacity(rawChunks.count)
 
         for (wordIndex, chunk) in rawChunks.enumerated() {
             let display = chunk.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !display.isEmpty else { continue }
+            if display.isEmpty {
+                if !words.isEmpty {
+                    if let existing = pendingSpace {
+                        pendingSpace = (min(existing.start, chunk.start), max(existing.end, chunk.end))
+                    } else {
+                        pendingSpace = (chunk.start, max(chunk.end, chunk.start))
+                    }
+                }
+                continue
+            }
+
+            if !words.isEmpty && (pendingSpace != nil || chunk.hasPrecedingWhitespace) {
+                let prevEnd = words[words.count - 1].endTime
+                let rawStart = pendingSpace?.start ?? prevEnd
+                let spaceStart = min(rawStart, chunk.start)
+                let spaceEnd = max(spaceStart, min(pendingSpace?.end ?? chunk.start, chunk.start))
+                allGraphemes.append(
+                    FoliaGrapheme(
+                        text: " ",
+                        startTime: spaceStart,
+                        endTime: spaceEnd,
+                        wordIndex: words.count,
+                        isWhitespace: true
+                    )
+                )
+                pendingSpace = nil
+            }
 
             let chars = Array(display)
             let chunkDuration = max(chunk.end - chunk.start, 0.04)
@@ -367,6 +471,10 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
                     isCJK: containsCJK(display)
                 )
             )
+
+            if chunk.hasTrailingWhitespace {
+                pendingSpace = (start: chunk.end, end: chunk.end)
+            }
         }
 
         return (words, allGraphemes)
@@ -374,30 +482,67 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
 
     /// Segments plain LRC lines into natural word chunks for Latin or 1-2 char semantic units for CJK.
     static func segmentPlainText(_ text: String) -> [String] {
-        var result: [String] = []
+        segmentPlainTextWithSpacing(text).map(\.text)
+    }
+
+    private static func segmentPlainTextWithSpacing(_ text: String) -> [(text: String, hasPrecedingWhitespace: Bool)] {
+        let chars = Array(text)
+        var result: [(text: String, hasPrecedingWhitespace: Bool)] = []
         var current = ""
         var currentIsCJK = false
+        var sawWhitespace = false
+        var currentHasPrecedingWhitespace = false
+
+        func beginCurrentIfNeeded() {
+            if current.isEmpty {
+                currentHasPrecedingWhitespace = sawWhitespace && !result.isEmpty
+                sawWhitespace = false
+            }
+        }
 
         func flush() {
             let trimmed = current.trimmingCharacters(in: .whitespaces)
             if !trimmed.isEmpty {
-                result.append(trimmed)
+                result.append((trimmed, currentHasPrecedingWhitespace))
             }
             current = ""
+            currentHasPrecedingWhitespace = false
         }
 
-        for char in text {
+        for idx in chars.indices {
+            let char = chars[idx]
             if char.isWhitespace {
                 flush()
+                sawWhitespace = true
                 continue
             }
+
+            // Opening quotation mark or leading apostrophe (e.g. "what", 'cause) starts a new token.
+            let isQuoteOrApostrophe = char == "\"" || char == "'" || char == "’" || char == "“" || char == "‘"
+            if isQuoteOrApostrophe && current.isEmpty && (sawWhitespace || result.isEmpty) {
+                beginCurrentIfNeeded()
+                current.append(char)
+                currentIsCJK = false
+                continue
+            }
+
+            // Intra-word apostrophe (e.g. We've, don't, it's, rock'n'roll) stays inside the word.
+            if (char == "'" || char == "’"),
+               !current.isEmpty,
+               !currentIsCJK,
+               idx + 1 < chars.count,
+               (chars[idx + 1].isLetter || chars[idx + 1].isNumber) {
+                current.append(char)
+                continue
+            }
+
             let str = String(char)
             if isStickyPunctuation(str), !result.isEmpty || !current.isEmpty {
                 if !current.isEmpty {
                     current.append(char)
                     flush()
                 } else if let last = result.popLast() {
-                    result.append(last + str)
+                    result.append((last.text + str, last.hasPrecedingWhitespace))
                 }
                 continue
             }
@@ -407,6 +552,7 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
                 if !current.isEmpty && !currentIsCJK {
                     flush()
                 }
+                beginCurrentIfNeeded()
                 current.append(char)
                 currentIsCJK = true
                 if current.count >= 2 {
@@ -416,12 +562,13 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
                 if !current.isEmpty && currentIsCJK {
                     flush()
                 }
+                beginCurrentIfNeeded()
                 current.append(char)
                 currentIsCJK = false
             }
         }
         flush()
-        return result.isEmpty ? [text] : result
+        return result.isEmpty ? [(text, false)] : result
     }
 }
 

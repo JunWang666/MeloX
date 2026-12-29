@@ -663,6 +663,156 @@ struct SwiftUIImageRendererChecks {
             minVariance: 6.0
         ))
 
+        // 3b. English typography, wrapping, and word-level highlighting invariants & snapshots
+        let englishLines = [
+            LyricLine(time: 4.0, duration: 3.6, text: "We've known what to believe, without any doubt"),
+            LyricLine(time: 8.0, duration: 3.6, text: "Without any doubt never let us down"),
+            LyricLine(time: 12.0, duration: 3.6, text: "We have taken the road for a promise true"),
+            LyricLine(time: 16.0, duration: 4.0, text: "For a promise true despite the day of doom"),
+            LyricLine(time: 24.0, duration: 3.6, text: "Without any doubt never let us down"),
+            LyricLine(time: 28.0, duration: 4.0, text: "For a promise true despite the day of doom"),
+        ]
+        let englishDoc = FoliaLyricDocument(
+            songID: 201,
+            songTitle: "The Star-Bound Bird",
+            artistName: "PROJECT ACES / 渡辺量",
+            lines: englishLines,
+            duration: 36
+        )
+        let fumePalette = FoliaThemePalette(
+            background: SIMD3(0.24, 0.14, 0.36),
+            primaryText: SIMD3(0.98, 0.96, 1.0),
+            secondaryText: SIMD3(0.84, 0.78, 0.92),
+            accent: SIMD3(0.76, 0.62, 1.0),
+            glow: SIMD3(0.70, 0.54, 1.0),
+            meshColors: Array(repeating: SIMD3(0.34, 0.20, 0.50), count: 6),
+            keywordPalette: [SIMD3(0.76, 0.62, 1.0), SIMD3(0.60, 0.74, 1.0), SIMD3(0.94, 0.72, 0.96)]
+        )
+
+        let ipadSize = CGSize(width: 1000, height: 694)
+        let iphoneSize = CGSize(width: 393, height: 852)
+        let ipadLayout = FoliaFumeVisualizer.buildStreamLayout(
+            currentDocument: englishDoc,
+            previousDocument: nil,
+            upcomingDocument: docB,
+            size: ipadSize,
+            fontScale: 1.0,
+            prefersSerif: true
+        )
+        for block in ipadLayout.currentSection.blocks {
+            precondition(block.width <= ipadLayout.metrics.maxWorldWidth + 1.0, "iPad English block exceeded maxWorldWidth: \(block.width) vs \(ipadLayout.metrics.maxWorldWidth) for '\(block.line.text)'")
+            for row in block.rows {
+                precondition(row.width <= ipadLayout.metrics.maxWorldWidth + 1.0, "iPad English row exceeded maxWorldWidth: \(row.width) vs \(ipadLayout.metrics.maxWorldWidth) for '\(row.text)'")
+            }
+            precondition(block.rows.map(\.text).joined(separator: " ") == block.line.text, "iPad wrapped rows lost text/spaces: '\(block.rows.map(\.text).joined(separator: " "))' vs '\(block.line.text)'")
+        }
+
+        let iphoneLayout = FoliaFumeVisualizer.buildStreamLayout(
+            currentDocument: englishDoc,
+            previousDocument: nil,
+            upcomingDocument: docB,
+            size: iphoneSize,
+            fontScale: 1.0,
+            prefersSerif: true
+        )
+        for block in iphoneLayout.currentSection.blocks {
+            precondition(block.width <= iphoneLayout.metrics.maxWorldWidth + 1.0, "iPhone English block exceeded maxWorldWidth: \(block.width) vs \(iphoneLayout.metrics.maxWorldWidth) for '\(block.line.text)'")
+            for row in block.rows {
+                precondition(row.width <= iphoneLayout.metrics.maxWorldWidth + 1.0, "iPhone English row exceeded maxWorldWidth: \(row.width) vs \(iphoneLayout.metrics.maxWorldWidth) for '\(row.text)'")
+            }
+            precondition(block.rows.map(\.text).joined(separator: " ") == block.line.text, "iPhone wrapped rows lost text/spaces: '\(block.rows.map(\.text).joined(separator: " "))' vs '\(block.line.text)'")
+            precondition(block.rows.count >= 2, "Expected long English line to wrap on iPhone, got \(block.rows.count) row(s) for '\(block.line.text)'")
+            precondition(block.fontSize >= 18.0, "Expected readable wrapped English font size on iPhone (>= 18pt), got \(block.fontSize) for '\(block.line.text)'")
+        }
+
+        let promiseUnits = ipadLayout.currentSection.blocks[3].rows.flatMap(\.units)
+        precondition(promiseUnits.count == 9 && promiseUnits.allSatisfy { !$0.isCJK }, "Expected 9 non-CJK word units for 'For a promise true despite the day of doom', got \(promiseUnits.count)")
+        let cjkUnits = ipadLayout.upcomingSection!.blocks[0].rows.flatMap(\.units)
+        precondition(cjkUnits.count == 11 && cjkUnits.allSatisfy(\.isCJK), "Expected 11 CJK char units for '下一阵风吹开陌生的街角', got \(cjkUnits.count)")
+
+        let ofWord = englishDoc.lines[3].words.first { $0.text == "of" }!
+        let englishActiveTime = (ofWord.startTime + ofWord.endTime) * 0.5
+        let fumeEnglishIpadInput = FoliaVisualizerInput(
+            document: englishDoc,
+            runtime: FoliaRuntimeState.resolve(document: englishDoc, at: englishActiveTime),
+            playbackTime: englishActiveTime,
+            visualTime: englishActiveTime,
+            palette: fumePalette,
+            audio: .zero,
+            intensity: .normal,
+            fontScale: 1.0,
+            glowIntensity: 0.9,
+            prefersSerif: true,
+            luminousEnableWordRotation: true,
+            partitaShowsGuideLines: true,
+            pendoloShowsClockworkDecor: true,
+            pendoloShowsCoverInDial: true,
+            claddaghEllipseTiltDegrees: 12,
+            dioramaShowsWaterReflection: true,
+            dioramaShowsParticleField: true,
+            artworkURL: nil,
+            monetMirrorsLayout: false,
+            monetUsesSquarePortrait: false,
+            monetUsesLineSpectrum: false,
+            cappellaShowsEmoMessages: true,
+            sonnetShowsOuterFrame: true,
+            temperaHighContrastBlocks: true,
+            nebbiaScene: .rainyCity,
+            metaphorInvertColors: false,
+            hanabiShowsCollage: false,
+            tuneScene: .auto,
+            machiScene: .auto,
+            coverImage: nil,
+            isPlaying: true,
+            reduceMotion: true,
+            onSeek: { _ in },
+            crispCoverImage: coverA,
+            upcomingChapter: FoliaUpcomingChapter(
+                document: docB,
+                artworkURL: nil,
+                crispCoverImage: coverB,
+                palette: fumePalette,
+                lyricsAdvanceTime: 0,
+                autoMixProgress: nil,
+                autoMixIncomingStartTime: nil,
+                autoMixDuration: nil
+            )
+        )
+        entries.append(render(
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.28, green: 0.19, blue: 0.44), Color(red: 0.20, green: 0.11, blue: 0.26)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                FoliaFumeVisualizer(input: fumeEnglishIpadInput)
+            },
+            size: ipadSize,
+            scale: 1.5,
+            filename: "fume-english-active-ipad-serif.png",
+            group: "浮名（Fume）英文排版",
+            title: "iPad 衬线英文激活态（按词高亮 + 完整空格与字距）",
+            outDir: outDir,
+            minVariance: 6.0
+        ))
+        entries.append(render(
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 0.28, green: 0.19, blue: 0.44), Color(red: 0.20, green: 0.11, blue: 0.26)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                FoliaFumeVisualizer(input: fumeEnglishIpadInput)
+            },
+            size: iphoneSize,
+            scale: 1.5,
+            filename: "fume-english-active-iphone-serif.png",
+            group: "浮名（Fume）英文排版",
+            title: "iPhone 衬线英文激活态（均衡按词换行）",
+            outDir: outDir,
+            minVariance: 6.0
+        ))
+
         // 4. Folia Subtitle Overlay (interlude & bilingual)
         let lines = [
             LyricLine(time: 0, duration: 3, text: "Hold this fleeting harmony close tonight", translation: "留住此刻转瞬即逝的和声"),

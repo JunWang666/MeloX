@@ -1,5 +1,11 @@
 import CoreGraphics
+import CoreText
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// 浮名 (Fume): Full-song editorial/article typographic world with a critically-damped
 /// virtual camera tracking the active printing grapheme and continuously splicing
@@ -44,8 +50,26 @@ struct FoliaFumeVisualizer: View {
         let upcomingSongID: Int?
         let upcomingLineCount: Int
         let widthBucket: Int
+        let heightBucket: Int
         let fontScaleBucket: Int
         let prefersSerif: Bool
+    }
+
+    struct PrintingUnit: Equatable {
+        let startX: Double
+        let endX: Double
+        let startTime: TimeInterval
+        let endTime: TimeInterval
+        let isCJK: Bool
+    }
+
+    struct VisualRow: Equatable {
+        let text: String
+        let width: Double
+        let yOffset: Double
+        let startTime: TimeInterval
+        let endTime: TimeInterval
+        let units: [PrintingUnit]
     }
 
     struct ArticleBlock {
@@ -55,10 +79,11 @@ struct FoliaFumeVisualizer: View {
         let width: Double
         let height: Double
         let fontSize: Double
+        let lineHeight: Double
         let isHero: Bool
         let indexLabel: String
         let alignment: Alignment
-        let glyphOffsets: [Double]
+        let rows: [VisualRow]
 
         enum Alignment {
             case leading, center, trailing
@@ -184,6 +209,178 @@ struct FoliaFumeVisualizer: View {
         return (-min(max(distanceToUpcoming, 0), manualJumpApproach), true)
     }
 
+    private static func makeCTFont(size: Double, isHero: Bool, prefersSerif: Bool) -> CTFont {
+        let fontSize = CGFloat(max(size, 6))
+        #if canImport(UIKit)
+        let weight: UIFont.Weight = isHero ? .heavy : .semibold
+        let base = UIFont.systemFont(ofSize: fontSize, weight: weight)
+        if prefersSerif, let desc = base.fontDescriptor.withDesign(.serif) {
+            return UIFont(descriptor: desc, size: fontSize) as CTFont
+        }
+        return base as CTFont
+        #elseif canImport(AppKit)
+        let weight: NSFont.Weight = isHero ? .heavy : .semibold
+        let base = NSFont.systemFont(ofSize: fontSize, weight: weight)
+        if prefersSerif, let desc = base.fontDescriptor.withDesign(.serif) {
+            return (NSFont(descriptor: desc, size: fontSize) ?? base) as CTFont
+        }
+        return base as CTFont
+        #else
+        return CTFontCreateUIFontForLanguage(.system, fontSize, nil)!
+        #endif
+    }
+
+    private static func makeCTLine(text: String, font: CTFont) -> CTLine {
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]
+        )
+        return CTLineCreateWithAttributedString(attr)
+    }
+
+    private static func measureCTWidth(text: String, font: CTFont) -> Double {
+        guard !text.isEmpty else { return 0 }
+        let line = makeCTLine(text: text, font: font)
+        return max(0, Double(CTLineGetTypographicBounds(line, nil, nil, nil)))
+    }
+
+    private static func wrapUTF16Ranges(
+        text: String,
+        font: CTFont,
+        maxWidth: Double
+    ) -> [Range<Int>] {
+        guard !text.isEmpty else { return [] }
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]
+        )
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+        let totalLength = attr.length
+        let safeMaxWidth = max(maxWidth, 1)
+        var ranges: [Range<Int>] = []
+        var offset = 0
+        while offset < totalLength {
+            var count = CTTypesetterSuggestLineBreak(typesetter, offset, safeMaxWidth)
+            if count <= 0 {
+                count = 1
+            }
+            let end = min(offset + count, totalLength)
+            ranges.append(offset..<end)
+            offset = end
+        }
+        return ranges
+    }
+
+    private static func isCJKOrFullwidthUnit(_ text: String) -> Bool {
+        if FoliaLyricDocument.containsCJK(text) {
+            return true
+        }
+        return text.unicodeScalars.contains { scalar in
+            let v = scalar.value
+            return (0x3000...0x303F).contains(v) || (0xFF00...0xFFEF).contains(v)
+        }
+    }
+
+    private static func trimmedGraphemes(
+        from sourceGraphemes: [FoliaGrapheme],
+        utf16Ranges: [Range<Int>],
+        matching utf16Range: Range<Int>
+    ) -> [FoliaGrapheme] {
+        var slice: [FoliaGrapheme] = []
+        for idx in sourceGraphemes.indices {
+            let gRange = utf16Ranges[idx]
+            if gRange.lowerBound < utf16Range.upperBound && gRange.upperBound > utf16Range.lowerBound {
+                slice.append(sourceGraphemes[idx])
+            }
+        }
+        while let first = slice.first, first.isWhitespace {
+            slice.removeFirst()
+        }
+        while let last = slice.last, last.isWhitespace {
+            slice.removeLast()
+        }
+        return slice
+    }
+
+    private static func buildVisualRow(
+        graphemes: [FoliaGrapheme],
+        fallbackText: String,
+        lineStart: TimeInterval,
+        lineEnd: TimeInterval,
+        font: CTFont
+    ) -> (text: String, width: Double, startTime: TimeInterval, endTime: TimeInterval, units: [PrintingUnit]) {
+        guard !graphemes.isEmpty else {
+            let width = measureCTWidth(text: fallbackText, font: font)
+            return (fallbackText, width, lineStart, lineEnd, [])
+        }
+
+        let rowText = graphemes.map(\.text).joined()
+        let ctLine = makeCTLine(text: rowText, font: font)
+        let rowWidth = max(0, Double(CTLineGetTypographicBounds(ctLine, nil, nil, nil)))
+
+        var localUTF16Ranges: [Range<Int>] = []
+        localUTF16Ranges.reserveCapacity(graphemes.count)
+        var cursor = 0
+        for g in graphemes {
+            let len = g.text.utf16.count
+            localUTF16Ranges.append(cursor..<(cursor + len))
+            cursor += len
+        }
+
+        var units: [PrintingUnit] = []
+        var prevUnitStart = -Double.infinity
+        var idx = 0
+        while idx < graphemes.count {
+            let g = graphemes[idx]
+            if g.isWhitespace {
+                idx += 1
+                continue
+            }
+
+            let unitIsCJK = isCJKOrFullwidthUnit(g.text)
+            let startIdx = idx
+            var endIdx = idx
+
+            if !unitIsCJK {
+                while endIdx + 1 < graphemes.count {
+                    let next = graphemes[endIdx + 1]
+                    if next.isWhitespace || isCJKOrFullwidthUnit(next.text) {
+                        break
+                    }
+                    endIdx += 1
+                }
+            }
+
+            let utf16Start = localUTF16Ranges[startIdx].lowerBound
+            let utf16End = localUTF16Ranges[endIdx].upperBound
+            let rawStartX = Double(CTLineGetOffsetForStringIndex(ctLine, utf16Start, nil))
+            let rawEndX = Double(CTLineGetOffsetForStringIndex(ctLine, utf16End, nil))
+            let startX = min(rawStartX, rawEndX)
+            let endX = max(rawStartX, rawEndX)
+
+            let rawStartTime = graphemes[startIdx].startTime
+            let rawEndTime = graphemes[endIdx].endTime
+            let startTime = max(rawStartTime, prevUnitStart)
+            let endTime = max(rawEndTime, startTime + 0.04)
+            prevUnitStart = startTime
+
+            units.append(
+                PrintingUnit(
+                    startX: startX,
+                    endX: max(endX, startX),
+                    startTime: startTime,
+                    endTime: endTime,
+                    isCJK: unitIsCJK
+                )
+            )
+            idx = endIdx + 1
+        }
+
+        let rowStart = units.first?.startTime ?? graphemes.first?.startTime ?? lineStart
+        let rowEnd = units.last?.endTime ?? graphemes.last?.endTime ?? lineEnd
+        return (rowText, rowWidth, rowStart, max(rowEnd, rowStart + 0.04), units)
+    }
+
     static func buildSectionLayout(
         document: FoliaLyricDocument,
         metrics: Metrics,
@@ -191,7 +388,6 @@ struct FoliaFumeVisualizer: View {
         prefersSerif: Bool,
         trailingBlockLimit: Int? = nil
     ) -> SectionLayout {
-        _ = prefersSerif
         let allLines = document.lines
         let startIdx: Int
         if let trailingBlockLimit, allLines.count > trailingBlockLimit {
@@ -211,6 +407,7 @@ struct FoliaFumeVisualizer: View {
 
         let baseSize = metrics.baseSize
         let maxWorldWidth = metrics.maxWorldWidth
+        let minWrapFontSize = max(baseSize * 0.52, 13.0)
         var blocks: [ArticleBlock] = []
         blocks.reserveCapacity(allLines.count - startIdx)
 
@@ -223,15 +420,144 @@ struct FoliaFumeVisualizer: View {
         for idx in startIdx..<allLines.count {
             let line = allLines[idx]
             let isHero = line.isChorus || (line.text.count <= 8 && line.hasReadableText)
-            var fontSize = isHero ? baseSize * 1.32 : baseSize
-            let rawW = Double(FoliaTextMetrics.estimatedWidth(of: line.text, fontSize: CGFloat(fontSize)))
-            if rawW > maxWorldWidth {
-                fontSize *= maxWorldWidth / rawW
+            let targetFontSize = isHero ? baseSize * 1.32 : baseSize
+            let sourceGraphemes = line.graphemes
+            let sourceText = sourceGraphemes.isEmpty ? line.text : sourceGraphemes.map(\.text).joined()
+
+            var sourceUTF16Ranges: [Range<Int>] = []
+            sourceUTF16Ranges.reserveCapacity(sourceGraphemes.count)
+            var utf16Cursor = 0
+            for g in sourceGraphemes {
+                let len = g.text.utf16.count
+                sourceUTF16Ranges.append(utf16Cursor..<(utf16Cursor + len))
+                utf16Cursor += len
             }
 
-            let widths = line.graphemes.map { Double(FoliaTextMetrics.estimatedWidth(of: $0.text, fontSize: CGFloat(fontSize))) }
-            let width = max(widths.reduce(0, +), fontSize)
-            let height = fontSize * 1.48
+            let targetCTFont = makeCTFont(size: targetFontSize, isHero: isHero, prefersSerif: prefersSerif)
+            let singleLineWidth = measureCTWidth(text: sourceText, font: targetCTFont)
+
+            var fontSize = targetFontSize
+            var ctFont = targetCTFont
+            var rowGraphemeSlices: [[FoliaGrapheme]]
+
+            if singleLineWidth <= maxWorldWidth || sourceText.isEmpty {
+                rowGraphemeSlices = sourceGraphemes.isEmpty ? [] : [sourceGraphemes]
+            } else if maxWorldWidth / max(singleLineWidth, 1) >= 0.84 {
+                fontSize = targetFontSize * (maxWorldWidth / singleLineWidth)
+                ctFont = makeCTFont(size: fontSize, isHero: isHero, prefersSerif: prefersSerif)
+                rowGraphemeSlices = sourceGraphemes.isEmpty ? [] : [sourceGraphemes]
+            } else {
+                fontSize = isHero ? baseSize * 1.18 : baseSize
+                ctFont = makeCTFont(size: fontSize, isHero: isHero, prefersSerif: prefersSerif)
+                var chosenRanges = wrapUTF16Ranges(text: sourceText, font: ctFont, maxWidth: maxWorldWidth)
+
+                // If greedy wrapping exceeds 4 rows, shrink iteratively down to floor.
+                while chosenRanges.count > 4 && fontSize > minWrapFontSize {
+                    let nextSize = max(fontSize * 0.90, minWrapFontSize)
+                    if abs(nextSize - fontSize) < 0.01 { break }
+                    fontSize = nextSize
+                    ctFont = makeCTFont(size: fontSize, isHero: isHero, prefersSerif: prefersSerif)
+                    chosenRanges = wrapUTF16Ranges(text: sourceText, font: ctFont, maxWidth: maxWorldWidth)
+                }
+
+                // Balanced wrapping to avoid orphan last words when row count is 2...4.
+                let rowCount = chosenRanges.count
+                if (2...4).contains(rowCount) {
+                    let fullWidth = measureCTWidth(text: sourceText, font: ctFont)
+                    let factors = [1.08, 1.16, 1.24, 1.32]
+                    for factor in factors {
+                        let candidateWidth = min(ceil(fullWidth / Double(rowCount) * factor), maxWorldWidth)
+                        if candidateWidth >= maxWorldWidth - 1 { continue }
+                        let candidateRanges = wrapUTF16Ranges(text: sourceText, font: ctFont, maxWidth: candidateWidth)
+                        guard candidateRanges.count <= rowCount else { continue }
+                        let allFit = candidateRanges.allSatisfy { range in
+                            let slice = trimmedGraphemes(from: sourceGraphemes, utf16Ranges: sourceUTF16Ranges, matching: range)
+                            let text = slice.isEmpty ? "" : slice.map(\.text).joined()
+                            return measureCTWidth(text: text, font: ctFont) <= maxWorldWidth + 0.5
+                        }
+                        if allFit {
+                            chosenRanges = candidateRanges
+                            break
+                        }
+                    }
+                }
+
+                rowGraphemeSlices = chosenRanges.compactMap { range in
+                    let slice = trimmedGraphemes(from: sourceGraphemes, utf16Ranges: sourceUTF16Ranges, matching: range)
+                    return slice.isEmpty ? nil : slice
+                }
+            }
+
+            if rowGraphemeSlices.isEmpty && !sourceGraphemes.isEmpty {
+                rowGraphemeSlices = [sourceGraphemes]
+            }
+
+            var builtRawRows = rowGraphemeSlices.map { slice in
+                buildVisualRow(
+                    graphemes: slice,
+                    fallbackText: sourceText,
+                    lineStart: line.startTime,
+                    lineEnd: line.endTime,
+                    font: ctFont
+                )
+            }
+            if builtRawRows.isEmpty {
+                builtRawRows = [
+                    buildVisualRow(
+                        graphemes: [],
+                        fallbackText: sourceText,
+                        lineStart: line.startTime,
+                        lineEnd: line.endTime,
+                        font: ctFont
+                    )
+                ]
+            }
+
+            // Ensure no unbreakable token/row exceeds maxWorldWidth.
+            let maxMeasuredRowW = builtRawRows.map(\.width).max() ?? 0
+            if maxMeasuredRowW > maxWorldWidth && maxMeasuredRowW > 1 {
+                fontSize *= maxWorldWidth / maxMeasuredRowW
+                ctFont = makeCTFont(size: fontSize, isHero: isHero, prefersSerif: prefersSerif)
+                if rowGraphemeSlices.isEmpty {
+                    builtRawRows = [
+                        buildVisualRow(
+                            graphemes: [],
+                            fallbackText: sourceText,
+                            lineStart: line.startTime,
+                            lineEnd: line.endTime,
+                            font: ctFont
+                        )
+                    ]
+                } else {
+                    builtRawRows = rowGraphemeSlices.map { slice in
+                        buildVisualRow(
+                            graphemes: slice,
+                            fallbackText: sourceText,
+                            lineStart: line.startTime,
+                            lineEnd: line.endTime,
+                            font: ctFont
+                        )
+                    }
+                }
+            }
+
+            let lineHeight = fontSize * 1.48
+            let rowPitch = fontSize * 1.40
+            let totalRowsSpan = Double(max(builtRawRows.count - 1, 0)) * rowPitch
+            let rows: [VisualRow] = builtRawRows.enumerated().map { rIdx, raw in
+                let yOffset = -totalRowsSpan * 0.5 + Double(rIdx) * rowPitch
+                return VisualRow(
+                    text: raw.text,
+                    width: raw.width,
+                    yOffset: yOffset,
+                    startTime: raw.startTime,
+                    endTime: raw.endTime,
+                    units: raw.units
+                )
+            }
+
+            let width = max(rows.map(\.width).max() ?? 0, fontSize)
+            let height = lineHeight + totalRowsSpan
 
             let alignSeed = FoliaDeterministicRandom.unit(line.seed ^ 0x4B)
             let alignment: ArticleBlock.Alignment = isHero
@@ -257,10 +583,11 @@ struct FoliaFumeVisualizer: View {
                     width: width,
                     height: height,
                     fontSize: fontSize,
+                    lineHeight: lineHeight,
                     isHero: isHero,
                     indexLabel: String(format: "%02d", idx + 1),
                     alignment: alignment,
-                    glyphOffsets: widths
+                    rows: rows
                 )
             )
 
@@ -273,7 +600,7 @@ struct FoliaFumeVisualizer: View {
             if isLast {
                 cursorY += height
             } else {
-                let sectionGap = (allLines[idx + 1].startTime - line.endTime > 2.4) ? height * 0.85 : 0
+                let sectionGap = (allLines[idx + 1].startTime - line.endTime > 2.4) ? lineHeight * 0.85 : 0
                 cursorY += height + (isHero ? 26 : 16) + sectionGap
             }
         }
@@ -431,20 +758,17 @@ struct FoliaFumeVisualizer: View {
                 isOverview = false
                 let activeIdx = min(max(upcomingRuntime?.activeIndex ?? 0, 0), upcomingSection.blocks.count - 1)
                 let block = upcomingSection.blocks[activeIdx]
-                let printedProgress = FoliaDeterministicRandom.clamped(
-                    (incomingTime - block.line.startTime) / max(block.line.duration, 0.2),
-                    to: 0...1
+                let target = cameraTarget(
+                    for: block,
+                    originY: upcomingOriginY,
+                    playTime: incomingTime,
+                    size: size,
+                    metrics: stream.metrics,
+                    audioBeatPulse: input.audio.beatPulse
                 )
-                let localStartX = block.x - block.width * 0.5
-                let rawTargetX = block.alignment == .center
-                    ? block.x + (printedProgress - 0.5) * block.width * 0.28
-                    : localStartX + block.width * printedProgress * 0.62 + block.width * 0.16
-                let baseTargetScale = isNarrow ? (block.isHero ? 1.04 : 0.98) : (block.isHero ? 1.18 : 1.05)
-                targetScale = baseTargetScale * (1.0 + input.audio.beatPulse * 0.025)
-                targetX = isNarrow
-                    ? clampedHorizontalCameraX(rawTargetX, size: size, scale: targetScale, metrics: stream.metrics)
-                    : rawTargetX
-                targetY = upcomingOriginY + block.y
+                targetScale = target.scale
+                targetX = target.x
+                targetY = target.y
                 smoothTime = 0.40 / input.intensity.cameraExcursionScale
                 upcomingEmphasis = 0.90
             } else if currentBlocks.isEmpty {
@@ -491,13 +815,17 @@ struct FoliaFumeVisualizer: View {
                     smoothTime = 0.58
                     leadingEmphasis = 0.98
                 } else {
-                    let localStartX = firstReadableBlock.x - firstReadableBlock.width * 0.5
-                    let rawTargetX = firstReadableBlock.alignment == .center ? firstReadableBlock.x : localStartX + firstReadableBlock.width * 0.16
-                    targetScale = isNarrow ? (firstReadableBlock.isHero ? 1.04 : 0.98) : (firstReadableBlock.isHero ? 1.16 : 1.05)
-                    targetX = isNarrow
-                        ? clampedHorizontalCameraX(rawTargetX, size: size, scale: targetScale, metrics: stream.metrics)
-                        : rawTargetX
-                    targetY = firstReadableBlock.y
+                    let target = cameraTarget(
+                        for: firstReadableBlock,
+                        originY: 0,
+                        playTime: firstReadableBlock.line.startTime,
+                        size: size,
+                        metrics: stream.metrics,
+                        audioBeatPulse: 0
+                    )
+                    targetScale = target.scale
+                    targetX = target.x
+                    targetY = target.y
                     smoothTime = 0.48
                     leadingEmphasis = 0.65
                 }
@@ -505,15 +833,15 @@ struct FoliaFumeVisualizer: View {
                 isOverview = false
                 let activeIdx = min(max(input.runtime.activeIndex ?? 0, 0), currentBlocks.count - 1)
                 let block = currentBlocks[activeIdx]
-                let printedProgress = FoliaDeterministicRandom.clamped(
-                    (playTime - block.line.startTime) / max(block.line.duration, 0.2),
-                    to: 0...1
+                let target = cameraTarget(
+                    for: block,
+                    originY: 0,
+                    playTime: playTime,
+                    size: size,
+                    metrics: stream.metrics,
+                    audioBeatPulse: input.audio.beatPulse
                 )
-                let localStartX = block.x - block.width * 0.5
-                let baseTargetX = block.alignment == .center
-                    ? block.x + (printedProgress - 0.5) * block.width * 0.28
-                    : localStartX + block.width * printedProgress * 0.62 + block.width * 0.16
-                var baseTargetY = block.y
+                var baseTargetY = target.y
 
                 if input.runtime.isInterlude,
                    activeIdx + 1 < currentBlocks.count,
@@ -523,11 +851,8 @@ struct FoliaFumeVisualizer: View {
                     baseTargetY += (currentBlocks[activeIdx + 1].y - block.y) * driftT
                 }
 
-                let baseTargetScale = isNarrow ? (block.isHero ? 1.04 : 0.98) : (block.isHero ? 1.18 : 1.05)
-                targetScale = baseTargetScale * (1.0 + input.audio.beatPulse * 0.025)
-                targetX = isNarrow
-                    ? clampedHorizontalCameraX(baseTargetX, size: size, scale: targetScale, metrics: stream.metrics)
-                    : baseTargetX
+                targetScale = target.scale
+                targetX = target.x
                 targetY = baseTargetY
                 smoothTime = 0.34 / input.intensity.cameraExcursionScale
                 if activeIdx == 0 {
@@ -702,21 +1027,68 @@ struct FoliaFumeVisualizer: View {
 
     // MARK: - Stream Cache & Seamless Rebase
 
-    private func clampedHorizontalCameraX(
-        _ rawX: Double,
+    private func cameraTarget(
+        for block: ArticleBlock,
+        originY: Double,
+        playTime: TimeInterval,
         size: CGSize,
-        scale: Double,
-        metrics: Metrics
-    ) -> Double {
-        let visibleHalfW = Double(size.width) * 0.5 / max(scale, 0.2)
-        let contentMinX = Metrics.marginX - 24
-        let contentMaxX = metrics.dividerWidth + 14
-        let minCenterX = contentMaxX - visibleHalfW
-        let maxCenterX = contentMinX + visibleHalfW
-        if minCenterX <= maxCenterX {
-            return FoliaDeterministicRandom.clamped(rawX, to: minCenterX...maxCenterX)
+        metrics: Metrics,
+        audioBeatPulse: Double
+    ) -> (x: Double, y: Double, scale: Double) {
+        let isNarrow = size.width < 600
+        let activeRow = block.rows.last(where: { playTime >= $0.startTime - 0.08 }) ?? block.rows.first
+        let rowStartTime = activeRow?.startTime ?? block.line.startTime
+        let rowDuration = max((activeRow?.endTime ?? block.line.endTime) - rowStartTime, 0.2)
+        let printedProgress = FoliaDeterministicRandom.clamped((playTime - rowStartTime) / rowDuration, to: 0...1)
+
+        let rowWidth = activeRow?.width ?? block.width
+        let rowLeft = activeRow.map { rowLeftX(for: $0, in: block) } ?? (block.x - block.width * 0.5)
+        let rowCenterX = rowLeft + rowWidth * 0.5
+        let rawTargetX: Double
+        if block.alignment == .center {
+            rawTargetX = rowCenterX + (printedProgress - 0.5) * rowWidth * 0.28
+        } else if isNarrow {
+            rawTargetX = rowLeft + rowWidth * printedProgress * 0.62 + rowWidth * 0.16
+        } else {
+            rawTargetX = max(
+                metrics.dividerWidth * 0.48,
+                rowLeft + rowWidth * printedProgress * 0.62 + rowWidth * 0.16
+            )
         }
-        return (contentMinX + contentMaxX) * 0.5
+        let targetY = originY + block.y + (activeRow?.yOffset ?? 0) * 0.45
+
+        let baseTargetScale: Double
+        if isNarrow {
+            baseTargetScale = block.isHero ? 1.03 : 0.98
+        } else if block.rows.count > 1 {
+            baseTargetScale = block.isHero ? 1.08 : 1.02
+        } else {
+            baseTargetScale = block.isHero ? 1.14 : 1.05
+        }
+        let desiredScale = baseTargetScale * (1.0 + audioBeatPulse * 0.022)
+        let neededWidth = max(max(block.x + block.width * 0.5, metrics.dividerWidth) + 22 - (Metrics.marginX - 24), 120)
+        let maxFitScale = (Double(size.width) - (isNarrow ? 20 : 40)) / neededWidth
+        let scale = min(desiredScale, max(maxFitScale, 0.92))
+
+        let visibleHalfW = Double(size.width) * 0.5 / max(scale, 0.2)
+        let leftBound = min(Metrics.marginX - 24, block.x - block.width * 0.5 - 14)
+        let rightBound = max(block.x + block.width * 0.5 + 20, metrics.dividerWidth + 14)
+        let minCenterX = rightBound - visibleHalfW
+        let maxCenterX = leftBound + visibleHalfW
+        let targetX: Double
+        if minCenterX <= maxCenterX {
+            targetX = FoliaDeterministicRandom.clamped(rawTargetX, to: minCenterX...maxCenterX)
+        } else {
+            let blockLeftClamp = block.x - block.width * 0.5 + visibleHalfW - 14
+            let blockRightClamp = block.x + block.width * 0.5 - visibleHalfW + 14
+            if blockLeftClamp <= blockRightClamp {
+                targetX = FoliaDeterministicRandom.clamped(rawTargetX, to: blockLeftClamp...blockRightClamp)
+            } else {
+                targetX = block.x
+            }
+        }
+
+        return (targetX, targetY, scale)
     }
 
     private func resolveStreamLayout(size: CGSize) -> StreamLayout {
@@ -726,7 +1098,8 @@ struct FoliaFumeVisualizer: View {
             lineCount: input.document.lines.count,
             upcomingSongID: upcomingDoc?.songID,
             upcomingLineCount: upcomingDoc?.lines.count ?? 0,
-            widthBucket: Int((size.width / 80).rounded()),
+            widthBucket: Int((size.width / 40).rounded()),
+            heightBucket: Int((size.height / 60).rounded()),
             fontScaleBucket: Int((input.fontScale * 20).rounded()),
             prefersSerif: input.prefersSerif
         )
@@ -783,11 +1156,19 @@ struct FoliaFumeVisualizer: View {
             if input.playbackTime < (firstReadable?.line.startTime ?? .infinity) - 1.6 || firstReadable == nil {
                 camera.x = built.leadingDivider.focusX
                 camera.y = built.leadingDivider.centerY + 26
-                camera.scale = 1.02
+                camera.scale = size.width < 600 ? 0.98 : 1.02
             } else if let firstReadable {
-                camera.x = firstReadable.x + firstReadable.width * 0.1
-                camera.y = firstReadable.y
-                camera.scale = 1.05
+                let target = cameraTarget(
+                    for: firstReadable,
+                    originY: 0,
+                    playTime: input.playbackTime,
+                    size: size,
+                    metrics: built.metrics,
+                    audioBeatPulse: 0
+                )
+                camera.x = target.x
+                camera.y = target.y
+                camera.scale = target.scale
             }
             camera.vx = 0
             camera.vy = 0
@@ -1019,6 +1400,17 @@ struct FoliaFumeVisualizer: View {
         }
     }
 
+    private func rowLeftX(for row: VisualRow, in block: ArticleBlock) -> Double {
+        switch block.alignment {
+        case .leading:
+            return block.x - block.width * 0.5
+        case .center:
+            return block.x - row.width * 0.5
+        case .trailing:
+            return block.x + block.width * 0.5 - row.width
+        }
+    }
+
     private func drawArchivedBlocks(
         in worldCtx: inout GraphicsContext,
         blocks: [ArticleBlock],
@@ -1032,23 +1424,25 @@ struct FoliaFumeVisualizer: View {
             let worldY = originY + block.y
             guard worldY + block.height >= minVisY && worldY - block.height <= maxVisY else { continue }
 
+            let stampY = worldY + (block.rows.first?.yOffset ?? 0)
             let stampText = Text(verbatim: block.indexLabel)
                 .font(Font.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundColor(palette.secondaryTextColor.opacity(0.16))
-            worldCtx.draw(worldCtx.resolve(stampText), at: CGPoint(x: marginX - 10, y: worldY), anchor: .trailing)
+            worldCtx.draw(worldCtx.resolve(stampText), at: CGPoint(x: marginX - 10, y: stampY), anchor: .trailing)
 
             let font = FoliaTypography.font(
                 size: CGFloat(block.fontSize),
                 weight: block.isHero ? .heavy : .semibold,
                 serif: input.prefersSerif
             )
-            let lineLeft = block.x - block.width * 0.5
-            let resolved = worldCtx.resolve(
-                Text(verbatim: block.line.text)
-                    .font(font)
-                    .foregroundColor(palette.primaryTextColor.opacity(0.24))
-            )
-            worldCtx.draw(resolved, at: CGPoint(x: lineLeft, y: worldY), anchor: .leading)
+            for row in block.rows {
+                let resolved = worldCtx.resolve(
+                    Text(verbatim: row.text)
+                        .font(font)
+                        .foregroundColor(palette.primaryTextColor.opacity(0.24))
+                )
+                worldCtx.draw(resolved, at: CGPoint(x: rowLeftX(for: row, in: block), y: worldY + row.yOffset), anchor: .leading)
+            }
         }
     }
 
@@ -1073,17 +1467,19 @@ struct FoliaFumeVisualizer: View {
             let isPast = !isUpcomingPreview && playTime > line.endTime
             let isActive = !isUpcomingPreview && idx == activeIndex && playTime >= line.startTime - 0.15 && playTime <= line.renderEndTime
 
+            let stampY = worldY + (block.rows.first?.yOffset ?? 0)
             let stampOpacity = isActive ? 0.82 : (isUpcomingPreview ? (idx < 3 ? 0.30 : 0.18) : 0.24)
             let stampColor = (isActive ? palette.accentColor : palette.secondaryTextColor).opacity(stampOpacity)
             let stampText = Text(verbatim: block.indexLabel)
                 .font(Font.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundColor(stampColor)
-            worldCtx.draw(worldCtx.resolve(stampText), at: CGPoint(x: marginX - 10, y: worldY), anchor: .trailing)
+            worldCtx.draw(worldCtx.resolve(stampText), at: CGPoint(x: marginX - 10, y: stampY), anchor: .trailing)
 
             if block.isHero {
+                let sepY = worldY - block.height * 0.5 - block.lineHeight * 0.22
                 var sep = Path()
-                sep.move(to: CGPoint(x: marginX, y: worldY - block.height * 0.72))
-                sep.addLine(to: CGPoint(x: marginX + 120, y: worldY - block.height * 0.72))
+                sep.move(to: CGPoint(x: marginX, y: sepY))
+                sep.addLine(to: CGPoint(x: marginX + 120, y: sepY))
                 worldCtx.stroke(sep, with: .color(palette.accentColor.opacity(isActive ? 0.55 : 0.18)), lineWidth: 1)
             }
 
@@ -1092,61 +1488,194 @@ struct FoliaFumeVisualizer: View {
                 weight: block.isHero ? .heavy : .semibold,
                 serif: input.prefersSerif
             )
-            let lineLeft = block.x - block.width * 0.5
 
             if isOverview {
                 let alpha = line.hasReadableText ? 0.68 : 0.2
-                let resolved = worldCtx.resolve(Text(verbatim: line.text).font(font).foregroundColor(palette.primaryTextColor.opacity(alpha)))
-                worldCtx.draw(resolved, at: CGPoint(x: lineLeft, y: worldY), anchor: .leading)
+                for row in block.rows {
+                    let resolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.primaryTextColor.opacity(alpha)))
+                    worldCtx.draw(resolved, at: CGPoint(x: rowLeftX(for: row, in: block), y: worldY + row.yOffset), anchor: .leading)
+                }
                 continue
             }
 
             if isPast {
                 let since = playTime - line.endTime
                 let held = max(0.18, 0.58 - min(since / 14.0, 0.40))
-                let resolved = worldCtx.resolve(Text(verbatim: line.text).font(font).foregroundColor(palette.primaryTextColor.opacity(held)))
-                worldCtx.draw(resolved, at: CGPoint(x: lineLeft, y: worldY), anchor: .leading)
+                for row in block.rows {
+                    let resolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.primaryTextColor.opacity(held)))
+                    worldCtx.draw(resolved, at: CGPoint(x: rowLeftX(for: row, in: block), y: worldY + row.yOffset), anchor: .leading)
+                }
                 continue
             }
 
             if !isActive {
                 let futureAlpha = isUpcomingPreview ? (idx < 3 ? 0.28 : 0.16) : 0.14
-                let resolved = worldCtx.resolve(Text(verbatim: line.text).font(font).foregroundColor(palette.secondaryTextColor.opacity(futureAlpha)))
-                worldCtx.draw(resolved, at: CGPoint(x: lineLeft, y: worldY), anchor: .leading)
+                for row in block.rows {
+                    let resolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.secondaryTextColor.opacity(futureAlpha)))
+                    worldCtx.draw(resolved, at: CGPoint(x: rowLeftX(for: row, in: block), y: worldY + row.yOffset), anchor: .leading)
+                }
                 continue
             }
 
-            // Active block: render grapheme-by-grapheme with ink-printing glow cursor
-            var cursorX = lineLeft
-            for (gIdx, g) in line.graphemes.enumerated() {
-                let gW = gIdx < block.glyphOffsets.count ? block.glyphOffsets[gIdx] : block.fontSize * 0.5
-                let midX = cursorX + gW * 0.5
-                cursorX += gW
+            // Active block: render native full-row Text with disjoint clip bands for zero kerning/width jump.
+            for row in block.rows {
+                drawActiveRow(
+                    in: &worldCtx,
+                    row: row,
+                    block: block,
+                    rowY: worldY + row.yOffset,
+                    font: font,
+                    playTime: playTime,
+                    palette: palette
+                )
+            }
+        }
+    }
 
-                let revealed = playTime >= g.startTime - 0.04
-                let isPrinting = playTime >= g.startTime - 0.04 && playTime <= max(g.endTime + 0.16, g.startTime + 0.22)
+    private func drawActiveRow(
+        in worldCtx: inout GraphicsContext,
+        row: VisualRow,
+        block: ArticleBlock,
+        rowY: Double,
+        font: Font,
+        playTime: TimeInterval,
+        palette: FoliaThemePalette
+    ) {
+        let rowLeft = rowLeftX(for: row, in: block)
+        let drawPoint = CGPoint(x: rowLeft, y: rowY)
+        let primaryResolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.primaryTextColor))
+        let accentResolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.accentColor))
+        let dimResolved = worldCtx.resolve(Text(verbatim: row.text).font(font).foregroundColor(palette.secondaryTextColor.opacity(0.16)))
 
-                let color: Color
-                if isPrinting {
-                    color = palette.accentColor
-                } else if revealed {
-                    color = palette.primaryTextColor
-                } else {
-                    color = palette.secondaryTextColor.opacity(0.16)
+        let units = row.units
+        guard !units.isEmpty else {
+            let revealed = playTime >= row.startTime - 0.04
+            worldCtx.draw(revealed ? primaryResolved : dimResolved, at: drawPoint, anchor: .leading)
+            return
+        }
+
+        var lastRevealedIdx: Int?
+        var printingIndices: [Int] = []
+        for idx in units.indices {
+            let unit = units[idx]
+            let revealed = playTime >= unit.startTime - 0.04
+            if revealed {
+                lastRevealedIdx = idx
+            }
+            let isPrinting: Bool
+            if unit.isCJK {
+                isPrinting = revealed && playTime <= max(unit.endTime + 0.16, unit.startTime + 0.22)
+            } else {
+                isPrinting = revealed && playTime <= max(unit.endTime + 0.08, unit.startTime + 0.18)
+            }
+            if isPrinting {
+                printingIndices.append(idx)
+            }
+        }
+
+        guard let lastRevealed = lastRevealedIdx else {
+            worldCtx.draw(dimResolved, at: drawPoint, anchor: .leading)
+            return
+        }
+
+        if printingIndices.isEmpty && lastRevealed == units.count - 1 {
+            worldCtx.draw(primaryResolved, at: drawPoint, anchor: .leading)
+            return
+        }
+
+        let measuredW = Double(primaryResolved.measure(in: CGSize(width: 100_000, height: 1000)).width)
+        let xScale = (row.width > 0.5 && measuredW > 0.5) ? (measuredW / row.width) : 1.0
+        let drawRowWidth = max(row.width, measuredW)
+
+        func leftBoundaryX(before i: Int) -> Double {
+            if i <= 0 { return -12 }
+            return 0.5 * (units[i - 1].endX + units[i].startX) * xScale
+        }
+
+        func rightBoundaryX(after i: Int) -> Double {
+            if i >= units.count - 1 { return drawRowWidth + 12 }
+            return 0.5 * (units[i].endX + units[i + 1].startX) * xScale
+        }
+
+        let clipTop = rowY - block.lineHeight * 0.65
+        let clipHeight = block.lineHeight * 1.30
+
+        func clipBand(from localStartX: Double, to localEndX: Double) -> Path {
+            let width = max(localEndX - localStartX, 0)
+            return Path(CGRect(x: rowLeft + localStartX, y: clipTop, width: width, height: clipHeight))
+        }
+
+        guard let pStart = printingIndices.first, let pEnd = printingIndices.last else {
+            let splitX = rightBoundaryX(after: lastRevealed)
+            worldCtx.drawLayer { layer in
+                layer.clip(to: clipBand(from: -12, to: splitX))
+                layer.draw(primaryResolved, at: drawPoint, anchor: .leading)
+            }
+            worldCtx.drawLayer { layer in
+                layer.clip(to: clipBand(from: splitX, to: drawRowWidth + 12))
+                layer.draw(dimResolved, at: drawPoint, anchor: .leading)
+            }
+            return
+        }
+
+        let printLeftX = leftBoundaryX(before: pStart)
+        let printRightX = rightBoundaryX(after: pEnd)
+        let printBand = clipBand(from: printLeftX, to: printRightX)
+
+        if pStart > 0 {
+            worldCtx.drawLayer { layer in
+                layer.clip(to: clipBand(from: -12, to: printLeftX))
+                layer.draw(primaryResolved, at: drawPoint, anchor: .leading)
+            }
+        }
+
+        if input.glowIntensity > 0.05 {
+            worldCtx.drawLayer { glowLayer in
+                glowLayer.addFilter(.shadow(
+                    color: palette.glowColor.opacity(min(0.85 * input.glowIntensity, 0.92)),
+                    radius: CGFloat(block.fontSize * 0.24)
+                ))
+                glowLayer.drawLayer { inner in
+                    inner.clip(to: printBand)
+                    inner.draw(accentResolved, at: drawPoint, anchor: .leading)
                 }
+            }
+        }
 
-                let resolved = worldCtx.resolve(Text(verbatim: g.text).font(font).foregroundColor(color))
-                if isPrinting && input.glowIntensity > 0.05 {
+        worldCtx.drawLayer { layer in
+            layer.clip(to: printBand)
+            layer.draw(accentResolved, at: drawPoint, anchor: .leading)
+        }
+
+        let dotY = rowY + block.fontSize * 0.66
+        for pIdx in printingIndices where units[pIdx].isCJK {
+            let midX = rowLeft + 0.5 * (units[pIdx].startX + units[pIdx].endX) * xScale
+            let dotRect = CGRect(x: midX - 2.2, y: dotY - 2.2, width: 4.4, height: 4.4)
+            worldCtx.fill(Path(ellipseIn: dotRect), with: .color(palette.accentColor.opacity(0.85)))
+        }
+        if !units[pEnd].isCJK {
+            let midX = rowLeft + 0.5 * (units[pEnd].startX + units[pEnd].endX) * xScale
+            let dotRect = CGRect(x: midX - 2.2, y: dotY - 2.2, width: 4.4, height: 4.4)
+            worldCtx.fill(Path(ellipseIn: dotRect), with: .color(palette.accentColor.opacity(0.85)))
+        }
+
+        if pEnd < units.count - 1 {
+            if lastRevealed > pEnd {
+                let revealedRightX = rightBoundaryX(after: lastRevealed)
+                worldCtx.drawLayer { layer in
+                    layer.clip(to: clipBand(from: printRightX, to: revealedRightX))
+                    layer.draw(primaryResolved, at: drawPoint, anchor: .leading)
+                }
+                if lastRevealed < units.count - 1 {
                     worldCtx.drawLayer { layer in
-                        layer.addFilter(.shadow(color: palette.glowColor.opacity(min(0.85 * input.glowIntensity, 0.92)), radius: CGFloat(block.fontSize * 0.24)))
-                        layer.draw(resolved, at: CGPoint(x: midX, y: worldY), anchor: .center)
+                        layer.clip(to: clipBand(from: revealedRightX, to: drawRowWidth + 12))
+                        layer.draw(dimResolved, at: drawPoint, anchor: .leading)
                     }
                 }
-                worldCtx.draw(resolved, at: CGPoint(x: midX, y: worldY), anchor: .center)
-
-                if isPrinting {
-                    let dotRect = CGRect(x: midX - 2.2, y: worldY + block.fontSize * 0.62, width: 4.4, height: 4.4)
-                    worldCtx.fill(Path(ellipseIn: dotRect), with: .color(palette.accentColor.opacity(0.85)))
+            } else {
+                worldCtx.drawLayer { layer in
+                    layer.clip(to: clipBand(from: printRightX, to: drawRowWidth + 12))
+                    layer.draw(dimResolved, at: drawPoint, anchor: .leading)
                 }
             }
         }

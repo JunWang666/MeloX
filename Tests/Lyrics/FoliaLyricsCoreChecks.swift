@@ -94,7 +94,75 @@ struct FoliaLyricsCoreChecks {
         precondition(doc.lines[1].isSyllableSynced == true)
         precondition(doc.lines[1].hasTranslation == true)
         precondition(doc.lines[1].words.count >= 1 && doc.lines[1].words.contains { $0.text.contains(",") }, "Sticky comma should merge")
+        precondition(doc.lines[1].graphemes.map(\.text).joined() == "Hello, world!", "Explicit whitespace syllable must be preserved in graphemes, got '\(doc.lines[1].graphemes.map(\.text).joined())'")
         precondition(doc.lines[2].isChorus == true && doc.lines[3].isChorus == true, "Repeated lines should be marked chorus")
+        precondition(doc.lines[2].graphemes.map(\.text).joined() == "星光洒满夜空" && !doc.lines[2].graphemes.contains(where: \.isWhitespace), "Pure CJK line should have no whitespace graphemes")
+
+        // 2b. Whitespace preservation, contractions, quotes, TTML trailing spaces, spaceless fallback, and mixed scripts
+        let englishLines = [
+            LyricLine(time: 0.0, duration: 4.0, text: "For a promise true despite the day of doom"),
+            LyricLine(time: 5.0, duration: 4.0, text: "We've known \"what\" to believe, 'cause it's true"),
+            LyricLine(
+                time: 10.0,
+                duration: 3.0,
+                text: "For a promise true",
+                syllables: [
+                    LyricSyllable(text: "For ", startTime: 10.0, endTime: 10.5),
+                    LyricSyllable(text: "a ", startTime: 10.5, endTime: 10.8),
+                    LyricSyllable(text: "pro", startTime: 10.8, endTime: 11.3),
+                    LyricSyllable(text: "mise ", startTime: 11.3, endTime: 12.0),
+                    LyricSyllable(text: "true", startTime: 12.0, endTime: 12.8),
+                ]
+            ),
+            LyricLine(
+                time: 14.0,
+                duration: 3.0,
+                text: "For a promise",
+                syllables: [
+                    LyricSyllable(text: "For", startTime: 14.0, endTime: 14.6),
+                    LyricSyllable(text: "a", startTime: 14.6, endTime: 15.0),
+                    LyricSyllable(text: "promise", startTime: 15.0, endTime: 16.5),
+                ]
+            ),
+            LyricLine(time: 18.0, duration: 3.0, text: "在 starlight 之下"),
+            LyricLine(time: 22.0, duration: 3.0, text: "Hello世界"),
+        ]
+        let englishDoc = FoliaLyricDocument(songID: 100, songTitle: "Promise", artistName: "MeloX", lines: englishLines, duration: 28.0)
+
+        let plainEnglish = englishDoc.lines[0]
+        precondition(plainEnglish.graphemes.map(\.text).joined() == plainEnglish.text, "Plain English graphemes must preserve spaces, got '\(plainEnglish.graphemes.map(\.text).joined())'")
+        precondition(plainEnglish.graphemes.contains(where: \.isWhitespace), "Plain English must contain whitespace graphemes")
+        precondition(
+            plainEnglish.words.map(\.text) == ["For", "a", "promise", "true", "despite", "the", "day", "of", "doom"],
+            "Unexpected plain English words: \(plainEnglish.words.map(\.text))"
+        )
+
+        let quotedLine = englishDoc.lines[1]
+        precondition(quotedLine.graphemes.map(\.text).joined() == quotedLine.text, "Quoted English graphemes must match exact text, got '\(quotedLine.graphemes.map(\.text).joined())'")
+        let quotedWords = quotedLine.words.map(\.text)
+        precondition(
+            quotedWords.contains("We've") && quotedWords.contains("\"what\"") && quotedWords.contains("'cause") && quotedWords.contains("it's"),
+            "Contractions/quotes split unexpectedly: \(quotedWords)"
+        )
+
+        let ttmlLine = englishDoc.lines[2]
+        precondition(
+            ttmlLine.words.map(\.text) == ["For", "a", "promise", "true"],
+            "TTML trailing-space syllables should merge into natural words, got \(ttmlLine.words.map(\.text))"
+        )
+        precondition(
+            ttmlLine.graphemes.map(\.text).joined() == "For a promise true",
+            "TTML trailing-space graphemes must preserve spaces, got '\(ttmlLine.graphemes.map(\.text).joined())'"
+        )
+
+        let fallbackLine = englishDoc.lines[3]
+        precondition(
+            fallbackLine.graphemes.map(\.text).joined() == "For a promise",
+            "Spaceless syllable fallback must restore spaces from line text, got '\(fallbackLine.graphemes.map(\.text).joined())'"
+        )
+
+        precondition(englishDoc.lines[4].graphemes.map(\.text).joined() == "在 starlight 之下", "Mixed CJK+English spaced line must preserve spaces")
+        precondition(englishDoc.lines[5].graphemes.map(\.text).joined() == "Hello世界", "Mixed CJK+English unspaced line must match exact text")
 
         // 3. Runtime state resolution across intro, active, interlude, and seek
         let introState = FoliaRuntimeState.resolve(document: doc, at: 1.0)
