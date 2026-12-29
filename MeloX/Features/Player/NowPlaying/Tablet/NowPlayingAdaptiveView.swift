@@ -6,7 +6,6 @@ struct NowPlayingAdaptiveView: View {
     @Environment(AppSettings.self) private var settings
 
     @Binding var page: NowPlayingPage
-    let pageTransition: NowPlayingTransitionCoordinator
     let song: Song
     let lyrics: [LyricLine]
     let lyricError: String?
@@ -16,11 +15,15 @@ struct NowPlayingAdaptiveView: View {
     let onExpandLyrics: () -> Void
     let onLyricsContentPrepared: () -> Void
 
+    private var effectiveRightPage: NowPlayingPage {
+        song.isPodcastProgram ? .queue : (page == .queue ? .queue : .lyrics)
+    }
+
     var body: some View {
         NavigationStack {
             ArrangementView {
                 playerColumn
-                    .splitArrangementLayoutRatio(page == .artwork ? 1 : 0.5)
+                    .splitArrangementLayoutRatio(0.48)
             } secondary: {
                 detailPanel
             }
@@ -45,6 +48,7 @@ struct NowPlayingAdaptiveView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
+            .clipped()
         }
     }
 
@@ -53,7 +57,7 @@ struct NowPlayingAdaptiveView: View {
             let layout = NowPlayingTabletLayout(viewport: proxy.size, fillsRegion: true)
 
             NowPlayingTabletPanels(
-                pageTransition: pageTransition,
+                activePage: effectiveRightPage,
                 song: song,
                 lyrics: lyrics,
                 lyricError: lyricError,
@@ -64,8 +68,6 @@ struct NowPlayingAdaptiveView: View {
             )
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .allowsHitTesting(page != .artwork)
-        .accessibilityHidden(page == .artwork)
     }
 
     @ToolbarContentBuilder
@@ -78,9 +80,11 @@ struct NowPlayingAdaptiveView: View {
         if settings.floatingLyrics.showsPlayerButton || (settings.floatingLyrics.usesAirPlaySlot && !song.isPodcastProgram) {
             ToolbarItem(placement: .bottomBar) {
                 if settings.floatingLyrics.showsPlayerButton {
-                    FloatingLyricsButton()
+                    FloatingLyricsButton(usesGlassSurface: true)
                 } else {
-                    AudioRoutePicker().frame(width: 44, height: 44)
+                    AudioRoutePicker()
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.clear.interactive(), in: .circle)
                 }
             }
             .axisBehavior(.verticalPreferred)
@@ -93,12 +97,13 @@ struct NowPlayingAdaptiveView: View {
             .axisBehavior(.verticalPreferred)
         }
 
-        if page == .lyrics {
+        if effectiveRightPage == .lyrics {
             if lyrics.contains(where: { $0.hasTranslation || $0.hasRomanization }) {
                 ToolbarItem(placement: .bottomBar) {
                     NowPlayingLyricsLanguageButton(
                         hasTranslations: lyrics.contains(where: \.hasTranslation),
-                        hasRomanizations: lyrics.contains(where: \.hasRomanization)
+                        hasRomanizations: lyrics.contains(where: \.hasRomanization),
+                        usesGlassSurface: true
                     )
                 }
                 .axisBehavior(.verticalPreferred)
@@ -137,23 +142,22 @@ struct NowPlayingAdaptiveView: View {
         systemImage: String
     ) -> some View {
         Button {
-            let target = page == destination ? .artwork : destination
             withAnimation(
                 accessibilityReduceMotion
                     ? nil
-                    : NowPlayingPageTransition.selectionAnimation(from: page, to: target)
+                    : .spring(response: 0.28, dampingFraction: 0.84)
             ) {
-                page = target
+                page = destination
             }
         } label: {
             Label(title, systemImage: systemImage)
-                .symbolVariant(page == destination ? .fill : .none)
+                .symbolVariant(effectiveRightPage == destination ? .fill : .none)
         }
         .accessibilityValue(
-            page == destination
+            effectiveRightPage == destination
                 ? L10n.string("ui.common.selected")
                 : L10n.string("ui.common.not_selected")
         )
-        .accessibilityAddTraits(page == destination ? .isSelected : [])
+        .accessibilityAddTraits(effectiveRightPage == destination ? .isSelected : [])
     }
 }

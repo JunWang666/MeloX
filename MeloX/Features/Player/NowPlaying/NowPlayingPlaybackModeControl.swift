@@ -257,12 +257,13 @@ struct NowPlayingPlaybackModeMenu: View {
             modeIcon
                 .frame(width: 24, height: 24)
         case .labeledPill:
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 modeIcon
                 Text(currentMode.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.6))

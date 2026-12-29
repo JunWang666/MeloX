@@ -181,7 +181,7 @@ nonisolated struct FoliaLyricDocument: Equatable, Sendable {
             }
 
             let endTime = max(authoredEnd, line.time + 0.12)
-            let renderEndTime = max(endTime, min(nextStart, endTime + 1.2))
+            let renderEndTime = max(endTime, min(nextStart, endTime + 1.4))
             let isInterlude = Self.isInterludeText(trimmedText)
             let normalized = Self.normalizeForChorusCheck(trimmedText)
             let isChorus = !isInterlude && normalized.count >= 4 && (normalizedCounts[normalized] ?? 0) >= 2
@@ -429,13 +429,23 @@ nonisolated struct FoliaRuntimeState: Sendable {
     let activeIndex: Int?
     let activeLine: FoliaLine?
     let recentCompletedLine: FoliaLine?
+    let heldLine: FoliaLine?
     let upcomingLines: [FoliaLine]
     let interludeProgress: Double?
+
+    var displayLine: FoliaLine? {
+        activeLine ?? recentCompletedLine ?? heldLine
+    }
+
+    var isInterlude: Bool {
+        activeLine == nil && recentCompletedLine == nil
+    }
 
     static let empty = FoliaRuntimeState(
         activeIndex: nil,
         activeLine: nil,
         recentCompletedLine: nil,
+        heldLine: nil,
         upcomingLines: [],
         interludeProgress: nil
     )
@@ -455,6 +465,7 @@ nonisolated struct FoliaRuntimeState: Sendable {
                 activeIndex: nil,
                 activeLine: nil,
                 recentCompletedLine: nil,
+                heldLine: nil,
                 upcomingLines: upcoming,
                 interludeProgress: interludeProgress
             )
@@ -475,7 +486,7 @@ nonisolated struct FoliaRuntimeState: Sendable {
         }
 
         let current = lines[candidate]
-        let isWithinCurrent = time <= current.renderEndTime || (candidate + 1 < lines.count && time < lines[candidate + 1].startTime && (lines[candidate + 1].startTime - current.endTime) < 3.0)
+        let isWithinCurrent = time <= current.renderEndTime || (candidate + 1 < lines.count && time < lines[candidate + 1].startTime && (lines[candidate + 1].startTime - current.endTime) < 3.5)
 
         let nextStartIndex = candidate + 1
         var upcoming: [FoliaLine] = []
@@ -491,13 +502,15 @@ nonisolated struct FoliaRuntimeState: Sendable {
                 activeIndex: candidate,
                 activeLine: current,
                 recentCompletedLine: nil,
+                heldLine: nil,
                 upcomingLines: upcoming,
                 interludeProgress: nil
             )
         }
 
-        // Interlude gap between lines.
+        // Interlude gap between lines or outro.
         let recent = (time - current.endTime) <= 1.4 && current.hasReadableText ? current : nil
+        let held = (0...candidate).reversed().first { lines[$0].hasReadableText }.map { lines[$0] }
         var interludeProgress: Double?
         if nextStartIndex < lines.count {
             let gap = lines[nextStartIndex].startTime - current.endTime
@@ -510,6 +523,7 @@ nonisolated struct FoliaRuntimeState: Sendable {
             activeIndex: candidate,
             activeLine: nil,
             recentCompletedLine: recent,
+            heldLine: held,
             upcomingLines: upcoming,
             interludeProgress: interludeProgress
         )

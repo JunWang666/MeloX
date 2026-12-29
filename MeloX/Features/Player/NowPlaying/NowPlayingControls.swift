@@ -347,21 +347,33 @@ struct NowPlayingVolumeControl: View {
     @Environment(PlayerStore.self) private var player
     @Environment(AppSettings.self) private var settings
 
+    static func isVisible(for song: Song, settings: AppSettings) -> Bool {
+        settings.playerVolumeControlMode != .hidden
+            || !settings.floatingLyrics.usesAirPlaySlot
+            || song.isPodcastProgram
+    }
+
+    private var showsRoutePicker: Bool {
+        !settings.floatingLyrics.usesAirPlaySlot || player.currentSong?.isPodcastProgram == true
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            if settings.playerVolumeControlMode != .hidden {
-                Image(systemName: "speaker.fill").font(.caption2)
-                volumeSlider
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 32)
-                    .layoutPriority(1)
-                Image(systemName: "speaker.wave.3.fill").font(.caption)
+        if settings.playerVolumeControlMode != .hidden || showsRoutePicker {
+            HStack(spacing: 10) {
+                if settings.playerVolumeControlMode != .hidden {
+                    Image(systemName: "speaker.fill").font(.caption2)
+                    volumeSlider
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .layoutPriority(1)
+                    Image(systemName: "speaker.wave.3.fill").font(.caption)
+                }
+                if showsRoutePicker {
+                    AudioRoutePicker().frame(width: 44, height: 44)
+                }
             }
-            if !settings.floatingLyrics.usesAirPlaySlot || player.currentSong?.isPodcastProgram == true {
-                AudioRoutePicker().frame(width: 44, height: 44)
-            }
+            .foregroundStyle(.white.opacity(0.62))
         }
-        .foregroundStyle(.white.opacity(0.62))
     }
 
     @ViewBuilder

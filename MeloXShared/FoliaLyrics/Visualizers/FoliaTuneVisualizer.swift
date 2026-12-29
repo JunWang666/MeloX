@@ -40,10 +40,10 @@ struct FoliaTuneVisualizer: View {
             }
 
             // 2. Detect keyword-triggered prop from current lyric
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
             let prop = detectProp(in: activeLine?.text ?? "")
             let isChorus = activeLine?.isChorus == true
-            let isInterlude = activeLine == nil
+            let isInterlude = input.runtime.isInterlude
             let beat = input.reduceMotion ? 0.0 : input.audio.beatPulse
             let jumpOffset = isChorus ? CGFloat(max(0, sin(stepT * 6.2)) * (10 + beat * 12)) : CGFloat(beat * 4.0)
             let bob = isInterlude ? CGFloat(0) : CGFloat(sin(stepT * 4.2) * 2.5)

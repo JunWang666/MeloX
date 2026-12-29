@@ -27,6 +27,8 @@ struct MeloXApp: App {
         if MeloXDesignPreview.isEnabled {
             settings.hasCompletedOnboarding = true
             settings.setAppLanguage(.simplifiedChinese)
+            settings.lyricsTranslationEnabled = true
+            settings.playerVolumeControlMode = .independent
             settings.lastSelectedTab = .home
             if ProcessInfo.processInfo.environment["MELOX_UI_LIBRARY_HOME"] == "1" {
                 settings.setTab(.libraryAlbums, visible: true, in: .home)
@@ -88,7 +90,7 @@ struct MeloXApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(initialTab: settings.launchTab)
+            rootContent
                 .environment(settings)
                 .environment(api)
                 .environment(library)
@@ -127,6 +129,32 @@ struct MeloXApp: App {
                     }
                 }
         }
+    }
+
+    @ViewBuilder
+    private var rootContent: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if MeloXDesignPreview.isBatchSnapshotEnabled {
+            NowPlayingBatchSnapshotHostView()
+        } else if MeloXDesignPreview.isEnabled,
+                  let windowSize = MeloXDesignPreview.simulatedWindowSize,
+                  let page = MeloXDesignPreview.initialPage {
+            MeloXSimulatedWindowContainer(
+                size: windowSize,
+                showsWindowChrome: MeloXDesignPreview.usesSimulatedChrome
+            ) {
+                NowPlayingView(initialPage: page)
+                    .task {
+                        await player.restore()
+                        await lyrics.load(for: player.currentSong)
+                    }
+            }
+        } else {
+            ContentView(initialTab: settings.launchTab)
+        }
+        #else
+        ContentView(initialTab: settings.launchTab)
+        #endif
     }
 
     private var effectiveLyricsRefreshRate: LyricsRefreshRate {

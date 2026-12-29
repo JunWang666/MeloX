@@ -5,6 +5,8 @@ struct NowPlayingLyricsLanguageButton: View {
 
     let hasTranslations: Bool
     let hasRomanizations: Bool
+    var usesGlassSurface = false
+    var diameter: CGFloat = 44
 
     var body: some View {
         @Bindable var settings = settings
@@ -58,20 +60,33 @@ struct NowPlayingLyricsLanguageButton: View {
 
         } label: {
             Image(systemName: "translate")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(
-                    .white.opacity(
-                        hasEnabledAnnotation
-                            ? 0.18
-                            : 0.1
-                    ),
-                    in: .circle
+                .font(.system(size: usesGlassSurface ? (diameter >= 40 ? 17 : 15) : 20, weight: .semibold))
+                .foregroundStyle(
+                    usesGlassSurface
+                        ? .white.opacity(hasEnabledAnnotation ? 1 : 0.68)
+                        : .white
                 )
+                .frame(width: diameter, height: diameter)
+                .background {
+                    if !usesGlassSurface {
+                        Circle()
+                            .fill(
+                                .white.opacity(
+                                    hasEnabledAnnotation
+                                        ? 0.18
+                                        : 0.1
+                                )
+                            )
+                    }
+                }
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .modifier(
+            LyricsLanguageGlassModifier(
+                isEnabled: usesGlassSurface
+            )
+        )
         .accessibilityLabel("ui.settings.lyrics.content.section.translation_pronunciation")
         .accessibilityValue(accessibilityValue)
         .accessibilityHint(accessibilityHint)
@@ -135,5 +150,18 @@ struct NowPlayingLyricsLanguageButton: View {
             return L10n.string("ui.lyrics.annotation_range_hint")
         }
         return L10n.string("ui.lyrics.annotation_hint")
+    }
+}
+
+private struct LyricsLanguageGlassModifier: ViewModifier {
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.glassEffect(.clear.interactive(), in: .circle)
+        } else {
+            content
+        }
     }
 }

@@ -11,7 +11,7 @@ struct FoliaMachiVisualizer: View {
             let scene = input.machiScene.resolved(seed: input.document.seed)
             let t = input.reduceMotion ? 0.0 : input.visualTime
             let beat = input.reduceMotion ? 0.0 : input.audio.beatPulse
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
 
             // 1. Nocturnal city sky backdrop
             let skyTop: Color

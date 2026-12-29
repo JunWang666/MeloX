@@ -30,10 +30,10 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
     private static let commitSliceFrames = 4_096
     private static let alignWindowFrames = 4_096
     private static let alignMinFrames = 2_048
-    private static let alignMaxLagSeconds: Double = 0.20
+    private static let alignMaxLagSeconds: Double = 0.50
     private static let alignMinCorrelation: Float = 0.85
     private static let alignSilenceRMS: Float = 0.002
-    private static let alignMaxFailedAttempts = 4
+    private static let alignMaxFailedAttempts = 12
     private static let workerQueue = DispatchQueue(label: "MeloX.VocalSeparator", qos: .userInitiated)
 
     private enum SeparationMode {
@@ -70,6 +70,9 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
     private var _channels: Int = 2
     private var mode: SeparationMode = .idle
     private var stemAlignmentState: StemAlignmentState = .pending
+    private var lastLockedLag: Int64?
+    private var lastAlignTailFrame: Int64 = 0
+    private var cachedModelAvailable = true
     private var lastRenderedFrame: Int64 = 0
     private var isWorkerRunning = false
     private var isAlignRunning = false
@@ -96,6 +99,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
 
     init(modelStore: VocalSeparatorModelStore = .shared) {
         self.modelStore = modelStore
+        self.cachedModelAvailable = modelStore.isAvailable
         updateSmoothAlpha(sampleRate: MDXSTFTProcessor.sampleRate)
     }
 
@@ -105,6 +109,12 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         os_unfair_lock_lock(&renderLock)
         defer { os_unfair_lock_unlock(&renderLock) }
         return _isEnabled
+    }
+
+    var currentStatus: KaraokeVocalStatus {
+        os_unfair_lock_lock(&renderLock)
+        defer { os_unfair_lock_unlock(&renderLock) }
+        return resolveStatusLocked()
     }
 
     /// Exposed for standalone verification harnesses to inspect exact lag lock.
@@ -198,6 +208,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
 
     func configure(isEnabled: Bool, vocalLevel: Float) {
         let clamped = min(max(vocalLevel, 0), 1)
+        let modelAvailable = modelStore.isAvailable
         var statusToPublish: KaraokeVocalStatus?
         var shouldKickWorker = false
         var shouldAlign = false
@@ -206,6 +217,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         var oldVocalRing: [Float] = []
 
         os_unfair_lock_lock(&renderLock)
+        cachedModelAvailable = modelAvailable
         let wasEnabled = _isEnabled
         _isEnabled = isEnabled
         _targetVocalLevel = clamped
@@ -318,6 +330,8 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         oldMode = mode
         mode = .fullTrackReady(itemID: itemID, stem: stem)
         stemAlignmentState = .pending
+        lastLockedLag = nil
+        lastAlignTailFrame = 0
         oldVocalRing = vocalRing
         vocalRing = []
         vocalCapacityFrames = 0
@@ -381,6 +395,8 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         oldMode = mode
         mode = .idle
         stemAlignmentState = .pending
+        lastLockedLag = nil
+        lastAlignTailFrame = 0
         oldVocalRing = vocalRing
         vocalRing = []
         vocalCapacityFrames = 0
@@ -433,9 +449,13 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
                 oldMode = mode
                 mode = .idle
                 stemAlignmentState = .pending
+                lastLockedLag = nil
+                lastAlignTailFrame = 0
             } else {
-                // Keep the full-track stem across seeks and re-lock lag in < 1 ms.
-                stemAlignmentState = .pending
+                // Keep the full-track stem across seeks and softly hold the last
+                // proven lag while re-verifying alignment on fresh post-seek audio.
+                lastAlignTailFrame = startFrameOffset
+                stemAlignmentState = lastLockedLag != nil ? .tentative(attempts: 0) : .pending
             }
         case .preparingFullTrack:
             stemAlignmentState = .pending
@@ -600,7 +620,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         var shouldAlign = false
         var statusToPublish: KaraokeVocalStatus?
 
-        os_unfair_lock_lock(&renderLock)
+        guard os_unfair_lock_trylock(&renderLock) else { return }
         let enabled = _isEnabled
         let active = _isActiveDeck
         let targetVocal = _targetVocalLevel
@@ -622,7 +642,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
                     lagOffset = lag
                 case .tentative:
                     canApply = true
-                    lagOffset = 0
+                    lagOffset = lastLockedLag ?? 0
                 case .pending:
                     canApply = false
                     lagOffset = 0
@@ -770,6 +790,8 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         } else {
             prevAttempts = 0
         }
+        let priorTailFrame = lastAlignTailFrame
+        let hadLockedLag = lastLockedLag != nil
         os_unfair_lock_unlock(&renderLock)
 
         // Snapshot recent mono mix window from mixLock (no lock nesting).
@@ -783,7 +805,8 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         hasEOF = eofFrame != nil
         let available = Int(max(0, tail - head))
         let minNeeded = hasEOF ? min(available, 512) : Self.alignMinFrames
-        if available >= minNeeded && available > 0 && mixCapacityFrames > 0 && !mixRing.isEmpty {
+        let enoughFreshAudio = hasEOF || prevAttempts == 0 || tail < priorTailFrame || (tail - priorTailFrame) >= Int64(Self.alignMinFrames)
+        if enoughFreshAudio && available >= minNeeded && available > 0 && mixCapacityFrames > 0 && !mixRing.isEmpty {
             let winLen = min(Self.alignWindowFrames, available)
             anchorFrame = tail - Int64(winLen)
             liveMono = [Float](repeating: 0, count: winLen)
@@ -811,6 +834,7 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
         if rms < Self.alignSilenceRMS {
             os_unfair_lock_lock(&renderLock)
             if _generation == gen, case .fullTrackReady(let curID, _) = mode, curID == itemID {
+                lastAlignTailFrame = tail
                 if case .pending = stemAlignmentState {
                     stemAlignmentState = .tentative(attempts: prevAttempts)
                 }
@@ -833,7 +857,9 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
 
         os_unfair_lock_lock(&renderLock)
         if _generation == gen, case .fullTrackReady(let curID, _) = mode, curID == itemID {
+            lastAlignTailFrame = tail
             if bestCorr >= Self.alignMinCorrelation {
+                lastLockedLag = Int64(bestLag)
                 stemAlignmentState = .locked(lag: Int64(bestLag))
                 if lastPublishedStatus != .active {
                     shouldPublishActive = true
@@ -841,8 +867,16 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
             } else {
                 let nextAttempts = prevAttempts + 1
                 if nextAttempts >= Self.alignMaxFailedAttempts {
-                    stemAlignmentState = .failed
-                    shouldFallback = true
+                    if hadLockedLag, let locked = lastLockedLag {
+                        // Reuse the proven lag for this track rather than dropping to heavy real-time streaming.
+                        stemAlignmentState = .locked(lag: locked)
+                        if lastPublishedStatus != .active {
+                            shouldPublishActive = true
+                        }
+                    } else {
+                        stemAlignmentState = .failed
+                        shouldFallback = true
+                    }
                 } else {
                     stemAlignmentState = .tentative(attempts: nextAttempts)
                 }
@@ -1358,11 +1392,10 @@ nonisolated final class CoreMLVocalAttenuator: AudioVocalAttenuator, @unchecked 
     private func resolveStatusLocked() -> KaraokeVocalStatus {
         guard _isEnabled else { return .idle }
         if _channels > 2 { return .unavailable }
-        if !modelStore.isAvailable { return .unavailable }
+        if !cachedModelAvailable { return .unavailable }
         switch mode {
         case .fullTrackReady:
-            if case .locked = stemAlignmentState { return .active }
-            return .preparing(progress: 1.0)
+            return .active
         case .preparingFullTrack(_, let progress):
             return .preparing(progress: progress)
         case .streamingFallback:

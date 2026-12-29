@@ -177,8 +177,8 @@ nonisolated final class KaraokeFullTrackStem: @unchecked Sendable {
 actor FullTrackVocalSeparator {
     static let shared = FullTrackVocalSeparator()
 
-    private static let maxCachedStems = 3
-    private static let maxCacheBytes: Int64 = 200 * 1024 * 1024
+    private static let maxCachedStems = 4
+    private static let maxCacheBytes: Int64 = 260 * 1024 * 1024
 
     private let cacheDirectory: URL
     private let stagingDirectory: URL

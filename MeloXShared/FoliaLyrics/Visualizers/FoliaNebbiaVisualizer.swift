@@ -103,7 +103,7 @@ struct FoliaNebbiaVisualizer: View {
             )
 
             // 3. Soft sweeping spotlight tracking active lyric position
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
             let activeProgress = activeLine.map { FoliaDeterministicRandom.clamped((input.playbackTime - $0.startTime) / $0.duration, to: 0...1) } ?? 0.5
             let spotX = size.width * CGFloat(0.24 + activeProgress * 0.52)
             let spotY = size.height * 0.46

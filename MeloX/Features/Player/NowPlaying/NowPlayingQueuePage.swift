@@ -13,11 +13,7 @@ struct NowPlayingQueuePage: View {
     let onSongHeaderHiddenChange: (Bool) -> Void
     let onSongHeaderOffsetChange: (CGFloat) -> Void
 
-    @State private var songHeaderHeight = NowPlayingSongHeader.referenceHeight
     @State private var roamingError: String?
-    @State private var scrollOffset: CGFloat = 0
-    @State private var isSongHeaderHidden = false
-    @State private var isSongHeaderAtRest = true
 
     private let continueHeaderID = "queue-continue-playing-header"
 
@@ -46,22 +42,7 @@ struct NowPlayingQueuePage: View {
     }
 
     var body: some View {
-        Group {
-            if presentation == .portrait {
-                portraitBody
-            } else {
-                standardBody
-            }
-        }
-        .onAppear {
-            if presentation == .portrait {
-                scrollOffset = 0
-                isSongHeaderHidden = false
-                isSongHeaderAtRest = true
-                onSongHeaderHiddenChange(false)
-                onSongHeaderOffsetChange(0)
-            }
-        }
+        standardBody
     }
 
     private var standardBody: some View {
@@ -72,11 +53,12 @@ struct NowPlayingQueuePage: View {
 
             ScrollViewReader { proxy in
                 List {
-                    historySection
-                    continueSection
+                    historyRows
+                    continueRows
                 }
                 .listStyle(.plain)
                 .listSectionSpacing(0)
+                .listSectionSeparator(.hidden)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(isCompactCard ? .hidden : .visible)
                 .contentMargins(.top, 0, for: .scrollContent)
@@ -97,167 +79,109 @@ struct NowPlayingQueuePage: View {
         }
     }
 
-    private var portraitBody: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                List {
-                    historySection
-                    continueSection
-                }
-                .coordinateSpace(name: "portraitQueueList")
-                .listStyle(.plain)
-                .listSectionSpacing(0)
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.visible)
-                .contentMargins(.top, reservedSongHeaderHeight + 60, for: .scrollContent)
-                // The mask also clips the system indicator. Start its track at
-                // the visible queue edge without changing the content offset.
-                .contentMargins(.top, visibleQueueTopInset, for: .scrollIndicators)
-                .environment(\.defaultMinListRowHeight, 1)
-                .environment(\.defaultMinListHeaderHeight, 0)
-                .environment(\.editMode, .constant(.active))
-                .mask {
-                    Rectangle()
-                        .padding(.top, visibleQueueTopInset)
-                }
-                .overlay(alignment: .top) {
-                    NowPlayingQueueModeControls()
-                        .padding(.vertical, 8)
-                        .frame(height: 60)
-                        .offset(y: modeControlsOffset)
-                }
-                .overlay(alignment: .top) {
-                    if showsSongHeader {
-                        NowPlayingSongHeader(
-                            song: song,
-                            artworkNamespace: artworkNamespace,
-                            usesReferenceLayout: true,
-                            usesArtworkTransition: usesArtworkTransition && isSongHeaderAtRest
-                        )
-                        .onGeometryChange(for: CGFloat.self) { geometry in
-                            geometry.size.height
-                        } action: { newHeight in
-                            if newHeight > 0 {
-                                songHeaderHeight = newHeight
-                            }
-                        }
-                        .offset(y: -scrollOffset)
-                        .clipped()
-                    }
-                }
-                .task(id: scrollToContinueID) {
-                    guard isActive, !historyEntries.isEmpty else { return }
-                    await Task.yield()
-                    var transaction = Transaction(animation: nil)
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        proxy.scrollTo(continueHeaderID, anchor: .top)
-                    }
-                }
-            }
-            .padding(.bottom, bottomContentInset)
-        }
-    }
-
     @ViewBuilder
-    private var historySection: some View {
+    private var historyRows: some View {
         if !historyEntries.isEmpty {
-            Section {
-                HStack {
-                    Text("ui.common.history")
-                        .font(isCompactCard ? .subheadline.bold() : .headline.bold())
-                        .foregroundStyle(.white.opacity(0.82))
-                    Spacer()
-                    Button("ui.common.clear") {
-                        withAnimation(.smooth(duration: 0.25)) {
-                            player.clearPlaybackHistory()
-                        }
+            HStack {
+                Text("ui.common.history")
+                    .font(isCompactCard ? .subheadline.bold() : .headline.bold())
+                    .foregroundStyle(.white.opacity(0.82))
+                Spacer()
+                Button("ui.common.clear") {
+                    withAnimation(.smooth(duration: 0.25)) {
+                        player.clearPlaybackHistory()
                     }
-                    .buttonStyle(.plain)
-                    .font(isCompactCard ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                    .foregroundStyle(.pink)
-                    .disabled(player.isListenTogetherSessionActive)
                 }
-                .padding(.top, isCompactCard ? 6 : 10)
-                .padding(.bottom, isCompactCard ? 4 : 6)
-                .listRowInsets(.init())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-
-                ForEach(historyEntries) { entry in
-                    NowPlayingQueueRow(entry: entry, isHistory: true, isCompactCard: isCompactCard)
-                        .moveDisabled(true)
-                        .deleteDisabled(true)
-                }
+                .buttonStyle(.plain)
+                .font(isCompactCard ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                .foregroundStyle(.pink)
+                .disabled(player.isListenTogetherSessionActive)
             }
-        }
-    }
-
-    private var continueSection: some View {
-        Section {
-            continueHeader
-                .id(continueHeaderID)
-
-            if upcomingEntries.isEmpty {
-                ContentUnavailableView(
-                    "ui.player.no_up_next",
-                    systemImage: "list.bullet"
-                )
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .listRowInsets(
-                    .init(
-                        top: 24,
-                        leading: 0,
-                        bottom: 24,
-                        trailing: 0
-                    )
-                )
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(upcomingEntries) { entry in
-                    NowPlayingQueueRow(entry: entry, isCompactCard: isCompactCard)
-                }
-                .onMove(perform: moveQueueItems)
-            }
-            if player.isPrivateRoaming {
-                if let roamingError {
-                    Button { Task { await loadMoreRadio() } } label: {
-                        Label(roamingError, systemImage: "arrow.clockwise")
-                    }
-                } else {
-                    ProgressView().task(id: player.queue.last?.id) { await loadMoreRadio() }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var continueHeader: some View {
-        let header = Text("ui.player.continue_playing")
-            .font(isCompactCard ? .subheadline.bold() : .title2.bold())
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, isCompactCard ? 8 : 14)
-            .padding(.bottom, isCompactCard ? 6 : 10)
+            .padding(.top, isCompactCard ? 6 : 10)
+            .padding(.bottom, isCompactCard ? 4 : 6)
+            .moveDisabled(true)
+            .deleteDisabled(true)
             .listRowInsets(.init())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
 
-        if presentation == .portrait {
-            header
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.frame(in: .named("portraitQueueList")).minY
-                } action: { minY in
-                    let offset = min(
-                        max((reservedSongHeaderHeight + 60) - minY, 0),
-                        reservedSongHeaderHeight
-                    )
-                    updateSongHeaderState(for: offset)
-                }
-        } else {
-            header
+            ForEach(historyEntries) { entry in
+                NowPlayingQueueRow(entry: entry, isHistory: true, isCompactCard: isCompactCard)
+                    .moveDisabled(true)
+                    .deleteDisabled(true)
+            }
         }
+    }
+
+    @ViewBuilder
+    private var continueRows: some View {
+        continueHeader
+
+        if upcomingEntries.isEmpty {
+            ContentUnavailableView(
+                "ui.player.no_up_next",
+                systemImage: "list.bullet"
+            )
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .moveDisabled(true)
+            .deleteDisabled(true)
+            .listRowInsets(
+                .init(
+                    top: 24,
+                    leading: 0,
+                    bottom: 24,
+                    trailing: 0
+                )
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        } else {
+            ForEach(upcomingEntries) { entry in
+                NowPlayingQueueRow(entry: entry, isCompactCard: isCompactCard)
+            }
+            .onMove(perform: moveQueueItems)
+        }
+
+        if player.isPrivateRoaming {
+            if let roamingError {
+                Button {
+                    Task { await loadMoreRadio() }
+                } label: {
+                    Label(roamingError, systemImage: "arrow.clockwise")
+                }
+                .moveDisabled(true)
+                .deleteDisabled(true)
+                .listRowInsets(.init())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else {
+                ProgressView()
+                    .task(id: player.queue.last?.id) {
+                        await loadMoreRadio()
+                    }
+                    .moveDisabled(true)
+                    .deleteDisabled(true)
+                    .listRowInsets(.init())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private var continueHeader: some View {
+        Text("ui.player.continue_playing")
+            .font(isCompactCard ? .subheadline.bold() : .title2.bold())
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, isCompactCard ? 8 : 14)
+            .padding(.bottom, isCompactCard ? 6 : 10)
+            .id(continueHeaderID)
+            .moveDisabled(true)
+            .deleteDisabled(true)
+            .listRowInsets(.init())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 
     private func loadMoreRadio() async {
@@ -315,45 +239,7 @@ struct NowPlayingQueuePage: View {
     }
 
     private var bottomContentInset: CGFloat {
-        if isCompactCard { return 0 }
-        return presentation == .portrait
-            ? NowPlayingBottomControls.coreHeight
-            : 12
-    }
-
-    private var reservedSongHeaderHeight: CGFloat {
-        presentation == .portrait ? songHeaderHeight : 0
-    }
-
-    private var modeControlsOffset: CGFloat {
-        max(reservedSongHeaderHeight - scrollOffset, 0)
-    }
-
-    private var visibleQueueTopInset: CGFloat {
-        modeControlsOffset + 60
-    }
-
-    private func updateSongHeaderState(for offset: CGFloat) {
-        guard presentation == .portrait else { return }
-
-        scrollOffset = offset
-
-        onSongHeaderOffsetChange(
-            -min(offset, max(songHeaderHeight, 0))
-        )
-
-        let isHidden =
-            songHeaderHeight > 0
-            && offset >= songHeaderHeight
-        if isSongHeaderHidden != isHidden {
-            isSongHeaderHidden = isHidden
-            onSongHeaderHiddenChange(isHidden)
-        }
-
-        let isAtRest = offset <= 0.5
-        if isSongHeaderAtRest != isAtRest {
-            isSongHeaderAtRest = isAtRest
-        }
+        0
     }
 
     private func moveQueueItems(
@@ -438,7 +324,7 @@ private struct NowPlayingQueueModeControls: View {
             )
         } else {
             GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     NowPlayingPlaybackModeMenu(style: .labeledPill)
 
                     if showsRerollButton {
@@ -446,7 +332,7 @@ private struct NowPlayingQueueModeControls: View {
                             .transition(.scale.combined(with: .opacity))
                     }
 
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 4)
 
                     queueToggleButton(
                         id: "autoplay",
@@ -460,6 +346,7 @@ private struct NowPlayingQueueModeControls: View {
                         identifier: "queue-mode-autoplay",
                         action: toggleAutoplay
                     )
+                    .fixedSize()
 
                     queueToggleButton(
                         id: "automix",
@@ -473,13 +360,16 @@ private struct NowPlayingQueueModeControls: View {
                         identifier: "queue-mode-automix",
                         action: toggleAutoMix
                     )
+                    .fixedSize()
                 }
+                .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .animation(
                     accessibilityReduceMotion ? nil : .snappy(duration: 0.25),
                     value: showsRerollButton
                 )
             }
+            .frame(maxWidth: .infinity)
         }
     }
 

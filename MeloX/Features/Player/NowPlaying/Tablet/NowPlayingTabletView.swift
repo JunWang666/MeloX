@@ -1,11 +1,7 @@
 import SwiftUI
 
 struct NowPlayingTabletView: View {
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    @Environment(AppSettings.self) private var settings
-
     @Binding var page: NowPlayingPage
-    let pageTransition: NowPlayingTransitionCoordinator
     let song: Song
     let hasDisplayDivision: Bool
     let lyrics: [LyricLine]
@@ -16,12 +12,32 @@ struct NowPlayingTabletView: View {
     let onExpandLyrics: () -> Void
     let onLyricsContentPrepared: () -> Void
 
+    private var effectiveRightPage: NowPlayingPage {
+        song.isPodcastProgram ? .queue : (page == .queue ? .queue : .lyrics)
+    }
+
+    private var splitRightPageBinding: Binding<NowPlayingPage> {
+        Binding(
+            get: { effectiveRightPage },
+            set: { newPage in
+                page = newPage
+            }
+        )
+    }
+
+    private var hasTranslations: Bool {
+        lyrics.contains(where: \.hasTranslation)
+    }
+
+    private var hasRomanizations: Bool {
+        lyrics.contains(where: \.hasRomanization)
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             if #available(iOS 27.1, *), hasDisplayDivision {
                 NowPlayingAdaptiveView(
-                    page: $page,
-                    pageTransition: pageTransition,
+                    page: splitRightPageBinding,
                     song: song,
                     lyrics: lyrics,
                     lyricError: lyricError,
@@ -33,117 +49,87 @@ struct NowPlayingTabletView: View {
                 )
             } else {
                 GeometryReader { proxy in
-                    let layout = NowPlayingTabletLayout(viewport: proxy.size)
+                    let cornerAvoidance = NowPlayingCornerAvoidance(proxy: proxy)
+                    let layout = NowPlayingTabletLayout(
+                        viewport: proxy.size,
+                        topChromeHeight: cornerAvoidance.topBarHeight
+                    )
 
-                    standardPlayer(layout: layout)
+                    splitPlayer(layout: layout, cornerAvoidance: cornerAvoidance)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-                        .clipped()
                 }
                 .transition(.opacity)
             }
         }
     }
 
-    private func standardPlayer(layout: NowPlayingTabletLayout) -> some View {
-        ZStack(alignment: .topLeading) {
-            ScrollView {
-                NowPlayingTabletPlayerColumn(song: song, layout: layout)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            .frame(width: layout.playerWidth, height: layout.contentHeight)
-            .offset(
-                x: page == .artwork ? layout.centeredPlayerLeading : layout.playerLeading,
-                y: NowPlayingTabletLayout.chromeHeight
-            )
-            .animation(
-                accessibilityReduceMotion ? nil : NowPlayingPageTransition.motion.artworkResize.animation,
-                value: page
-            )
-
-            NowPlayingTabletPanels(
-                pageTransition: pageTransition,
-                song: song,
-                lyrics: lyrics,
-                lyricError: lyricError,
-                highlightedLyricID: highlightedLyricID,
-                artworkNamespace: artworkNamespace,
-                focusAnchorOffset: layout.lyricsFocusAnchorOffset,
-                onLyricsContentPrepared: onLyricsContentPrepared
-            )
-            .frame(width: layout.panelWidth, height: layout.contentHeight)
-            .offset(x: layout.panelLeading, y: NowPlayingTabletLayout.chromeHeight)
-            .allowsHitTesting(page != .artwork)
-            .accessibilityHidden(page == .artwork)
-
-            chrome
-        }
-    }
-
-    private var chrome: some View {
+    private func splitPlayer(
+        layout: NowPlayingTabletLayout,
+        cornerAvoidance: NowPlayingCornerAvoidance
+    ) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Button(action: onDismiss) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
+            NowPlayingTopChromeBar(
+                cornerAvoidance: cornerAvoidance,
+                onDismiss: onDismiss
+            )
+
+            HStack(alignment: .top, spacing: layout.columnSpacing) {
+                ScrollView {
+                    NowPlayingTabletPlayerColumn(song: song, layout: layout)
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.clear.interactive(), in: .circle)
-                .accessibilityLabel("ui.player.collapse")
-                .accessibilityIdentifier("tablet-player-collapse")
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .frame(width: layout.playerWidth)
+                .frame(maxHeight: .infinity)
+                .clipped()
 
-                Spacer()
-            }
-            .frame(height: NowPlayingTabletLayout.chromeHeight)
+                VStack(spacing: 0) {
+                    let buttonDiameter: CGFloat = layout.panelWidth < 360 ? 38 : 42
 
-            Spacer(minLength: 0)
+                    NowPlayingTabletPanels(
+                        activePage: effectiveRightPage,
+                        song: song,
+                        lyrics: lyrics,
+                        lyricError: lyricError,
+                        highlightedLyricID: highlightedLyricID,
+                        artworkNamespace: artworkNamespace,
+                        focusAnchorOffset: layout.lyricsFocusAnchorOffset,
+                        onLyricsContentPrepared: onLyricsContentPrepared
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    if settings.floatingLyrics.showsPlayerButton {
-                        FloatingLyricsButton()
-                    } else if settings.floatingLyrics.usesAirPlaySlot && !song.isPodcastProgram {
-                        AudioRoutePicker().frame(width: 44, height: 44)
-                    }
-
-                    if !song.isPodcastProgram {
-                        NowPlayingKaraokeControl(usesGlassSurface: true)
-                    }
-
-                    if page == .lyrics {
-                        if lyrics.contains(where: { $0.hasTranslation || $0.hasRomanization }) {
-                            NowPlayingLyricsLanguageButton(
-                                hasTranslations: lyrics.contains(where: \.hasTranslation),
-                                hasRomanizations: lyrics.contains(where: \.hasRomanization)
+                    HStack(spacing: buttonDiameter >= 40 ? 12 : 8) {
+                        if !song.isPodcastProgram {
+                            NowPlayingTabBar(
+                                style: .splitPanel(itemHeight: buttonDiameter),
+                                page: splitRightPageBinding,
+                                isPodcastProgram: song.isPodcastProgram
                             )
                         }
 
-                        if !lyrics.isEmpty {
-                            Button(action: onExpandLyrics) {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 17, weight: .medium))
-                                    .frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.clear.interactive(), in: .circle)
-                            .accessibilityLabel(
-                                settings.lyricsStyle == .textPV
-                                    ? L10n.string("ui.settings.lyrics.style.text_pv")
-                                    : L10n.string("ui.fullscreen_lyrics.title")
-                            )
-                        }
+                        Spacer(minLength: 8)
+
+                        NowPlayingUtilityButtons(
+                            song: song,
+                            showsLyricsSpecificTools: effectiveRightPage == .lyrics,
+                            lyricsIsEmpty: lyrics.isEmpty,
+                            hasTranslations: hasTranslations,
+                            hasRomanizations: hasRomanizations,
+                            diameter: buttonDiameter,
+                            onExpandLyrics: onExpandLyrics
+                        )
                     }
-
-                    Spacer(minLength: 0)
-
-                    NowPlayingTabletPageSwitcher(page: $page)
+                    .padding(.top, 8)
+                    .padding(.bottom, cornerAvoidance.bottomSafePadding)
+                    .padding(.trailing, max(0, cornerAvoidance.bottomTrailingPadding - layout.horizontalMargin))
+                    .zIndex(30)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(height: NowPlayingTabletLayout.bottomBarHeight)
+            .frame(maxWidth: 1_240, maxHeight: .infinity)
+            .padding(.horizontal, layout.horizontalMargin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 20)
         .foregroundStyle(.white)
     }
 }

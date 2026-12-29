@@ -4,6 +4,21 @@ struct DesktopFoliaFullScreenView: View {
     @Environment(DesktopAppModel.self) private var model
     let onDismiss: () -> Void
 
+    private var autoMixTransition: FoliaTrackTransitionContext? {
+        guard let progress = model.player.autoMixTransitionProgress else { return nil }
+        let incoming = model.player.autoMixIncomingSong
+        let title = incoming?.name ?? model.player.autoMixIncomingSongName ?? ""
+        guard !title.isEmpty || incoming != nil else { return nil }
+        return FoliaTrackTransitionContext(
+            incomingSongID: incoming?.id ?? -1,
+            incomingTitle: title,
+            incomingArtist: incoming?.artistText ?? "",
+            incomingArtworkURL: incoming?.album?.artworkURL,
+            progress: progress,
+            isAutoMix: true
+        )
+    }
+
     private var playlistOptions: [FoliaPlaylistOption] {
         model.library.ownedPlaylists.map { playlist in
             FoliaPlaylistOption(
@@ -58,6 +73,7 @@ struct DesktopFoliaFullScreenView: View {
             onRefreshPlaylists: { await model.library.refresh(force: true) },
             volume: model.playbackVolume.volume,
             onSetVolume: { model.playbackVolume.setVolume($0) },
+            autoMixTransition: autoMixTransition,
             onExit: onDismiss,
             queueContent: {
                 DesktopQueueView(presentation: .foliaCard)

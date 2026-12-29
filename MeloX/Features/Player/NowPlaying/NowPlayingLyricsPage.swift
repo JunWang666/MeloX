@@ -158,20 +158,15 @@ struct NowPlayingLyricsPage: View {
 
     private var appleMusicBottomOverlayHeight: CGFloat {
         switch presentation {
-        case .portrait:
-            NowPlayingBottomControls.overlayHeight
+        case .portrait, .tablet:
+            0
         case .landscape:
             50
-        case .tablet:
-            0
         }
     }
 
     private var portraitContentBottomInset: CGFloat {
-        guard presentation == .portrait else { return 0 }
-        return settings.lyricsStyle == .appleMusic
-            ? 12
-            : NowPlayingBottomControls.coreHeight
+        0
     }
 
     private var usesReferencePortraitLayout: Bool {
@@ -184,11 +179,10 @@ struct NowPlayingLyricsPage: View {
     }
 
     private var sharedSongHeaderInset: CGFloat {
-        guard presentation == .portrait, !showsSongHeader else {
+        guard presentation == .portrait, showsSongHeader else {
             return 0
         }
-        return NowPlayingSongHeader.referenceHeight
-            + lyricsContentSpacing
+        return 0
     }
 
 }
@@ -231,19 +225,20 @@ private struct MelismaLyricsPageContent: View, Equatable {
     var body: some View {
         GeometryReader { proxy in
             let viewportHeight = max(proxy.size.height, 1)
-            let visibleRatio = min(
-                1,
-                max(0.45, (viewportHeight - bottomOverlayHeight) / viewportHeight)
-            )
+            let visibleRatio: CGFloat = bottomOverlayHeight > 0
+                ? min(1, max(0.05, (viewportHeight - bottomOverlayHeight) / viewportHeight))
+                : 1.0
             let bottomClear: CGFloat = isInterfaceHidden ? 1.0 : visibleRatio
-            let bottomOpaque: CGFloat = isInterfaceHidden ? 0.92 : visibleRatio * 0.84
+            let bottomOpaque: CGFloat = isInterfaceHidden
+                ? 0.92
+                : (bottomOverlayHeight > 0 ? visibleRatio * 0.84 : 0.90)
             MelismaLyricsSurface(
                 lines: lyrics,
                 player: player,
                 settings: settings,
                 active: isActive,
                 foreground: .white,
-                horizontalPadding: presentation == .portrait ? 32 : 20,
+                horizontalPadding: 20,
                 isInterfaceHidden: isInterfaceHidden,
                 onInterfaceVisibilityChange: onInterfaceVisibilityChange,
                 onShareLyric: onShareLyric
@@ -262,6 +257,5 @@ private struct MelismaLyricsPageContent: View, Equatable {
             .blendMode(.plusLighter)
             .onAppear { onInitialFocusPrepared?() }
         }
-        .padding(.horizontal, presentation == .portrait ? -32 : 0)
     }
 }

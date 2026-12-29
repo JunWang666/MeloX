@@ -5,6 +5,8 @@ enum NowPlayingPortraitCoordinateSpace {
 }
 
 struct NowPlayingPortraitArtwork: View {
+    static let pausedArtworkScale: CGFloat = 0.74
+
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
     @Environment(PlayerStore.self) private var player

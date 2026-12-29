@@ -48,4 +48,17 @@ nonisolated struct KaraokeAudioSource: Equatable, Sendable {
         self.cacheKey = cacheKey
         self.folderAccess = folderAccess
     }
+
+    static func cacheKey(
+        songID: Int?,
+        url: URL,
+        format: String?,
+        bitrate: Int?,
+        qualityRawValue: String?
+    ) -> String {
+        if let songID {
+            return "song:\(songID)|fmt:\(format ?? "")|br:\(bitrate ?? 0)|q:\(qualityRawValue ?? "")"
+        }
+        return url.absoluteString
+    }
 }

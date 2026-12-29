@@ -1,11 +1,69 @@
-#if DEBUG && targetEnvironment(simulator)
+#if DEBUG
 import Foundation
+import SwiftUI
+
+extension EnvironmentValues {
+    @Entry var previewKaraokeControlExpanded: Bool = false
+    @Entry var previewFoliaPlayerExpanded: Bool = false
+}
 
 /// Simulator UI checks use a local queue and original placeholder lyrics.
-/// This code is excluded from device and Release builds.
+/// Runtime launch flags are disabled on physical devices and Release builds.
 enum MeloXDesignPreview {
     static var isEnabled: Bool {
+        #if targetEnvironment(simulator)
         ProcessInfo.processInfo.environment["MELOX_UI_PREVIEW"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    static var isBatchSnapshotEnabled: Bool {
+        #if targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["MELOX_UI_BATCH_SNAPSHOT"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    static var batchSnapshotOutputPath: String? {
+        #if targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["MELOX_UI_SNAPSHOT_OUT"]
+        #else
+        nil
+        #endif
+    }
+
+    static var initialQueueIndex: Int { 2 }
+
+    static var initialPage: NowPlayingPage? {
+        guard let pageName = ProcessInfo.processInfo.environment["MELOX_UI_PAGE"] else {
+            return nil
+        }
+        return NowPlayingPage(rawValue: pageName)
+    }
+
+    static var initialFullScreenLyrics: Bool {
+        ProcessInfo.processInfo.environment["MELOX_UI_FULLSCREEN_LYRICS"] == "1"
+    }
+
+    static var usesSimulatedChrome: Bool {
+        ProcessInfo.processInfo.environment["MELOX_UI_SIMULATED_CHROME"] == "1"
+    }
+
+    static var simulatedWindowSize: CGSize? {
+        guard let raw = ProcessInfo.processInfo.environment["MELOX_UI_WINDOW_SIZE"] else {
+            return nil
+        }
+        let parts = raw.lowercased().split(separator: "x")
+        guard parts.count == 2,
+              let width = Double(parts[0]),
+              let height = Double(parts[1]),
+              width >= 200,
+              height >= 200 else {
+            return nil
+        }
+        return CGSize(width: width, height: height)
     }
 
     static let covers = [
@@ -15,23 +73,50 @@ enum MeloXDesignPreview {
     ]
 
     static var songs: [Song] {
-        let names = ["此刻的音乐", "午后漫游", "夜色与旋律", "重新出发", "晴空", "晚安电台"]
+        let names = [
+            "此刻的音乐",
+            "午后漫游",
+            "Song of Wings -As One- (Special Extended Soundtrack)",
+            "重新出发",
+            "晴空",
+            "晚安电台",
+        ]
+        let artists = [
+            "MeloX",
+            "MeloX Ensemble",
+            "PROJECT ACES / MeloX Preview",
+            "MeloX",
+            "MeloX",
+            "MeloX",
+        ]
         return names.enumerated().map { index, name in
             Song(
                 id: 900_000 + index,
                 name: name,
-                artists: [Artist(id: 900_000, name: "MeloX")],
-                album: Album(id: 900_000 + index, name: "音乐时刻", picURL: covers[index % covers.count]),
+                artists: [Artist(id: 900_000 + index, name: artists[index])],
+                album: Album(id: 900_000 + index, name: "音乐时刻 · Preview Album", picURL: covers[index % covers.count]),
                 durationMS: 214_000
             )
         }
     }
 
     static var lyricLines: [LyricLine] {
-        ["让音乐陪着你", "走过明亮的午后", "留住此刻的旋律", "在每一次呼吸之间", "听见属于你的声音", "让今天慢一点"]
-            .enumerated().map { index, text in
-                LyricLine(time: Double(index * 12), duration: 12, text: text)
-            }
+        let pairs: [(String, String)] = [
+            ("Let the quiet melody carry us through", "让轻柔的旋律陪着我们前行"),
+            ("Walking softly into the golden afternoon", "漫步在明亮而温暖的午后"),
+            ("Hold this fleeting harmony close tonight", "留住此刻转瞬即逝的和声"),
+            ("Between every breath and gentle pause", "在每一次呼吸与轻柔停顿之间"),
+            ("You can hear the voice that belongs to you", "听见那属于你自己的声音"),
+            ("Let the hurried world slow down a little", "让匆忙的世界慢下来一点"),
+        ]
+        return pairs.enumerated().map { index, pair in
+            LyricLine(
+                time: Double(index * 12),
+                duration: 12,
+                text: pair.0,
+                translation: pair.1
+            )
+        }
     }
 
     static var toplist: Playlist {
@@ -86,6 +171,153 @@ enum MeloXDesignPreview {
             .recommendedPlaylists: HomeRecommendationFallback(title: .standard, content: .playlists(playlists)),
             .recentlyTrending: HomeRecommendationFallback(title: .standard, content: .songs(songs)),
         ]
+    }
+}
+
+/// Self-contained environment container for Xcode `#Preview` canvases.
+@MainActor
+final class MeloXPreviewContainer {
+    let settings: AppSettings
+    let api: NeteaseAPI
+    let library: LibraryStore
+    let cloud: CloudMusicStore
+    let downloads: DownloadStore
+    let lyricsNotifications: LyricsNotificationController
+    let player: PlayerStore
+    let listenTogether: ListenTogetherStore
+    let lyrics: LyricsStore
+    let floatingLyrics: FloatingLyricsController
+    let screenAwakeCoordinator: ScreenAwakeCoordinator
+
+    init(
+        karaokeEnabled: Bool = false,
+        karaokeVocalLevel: Float = 0.35,
+        karaokeStatus: KaraokeVocalStatus = .idle
+    ) {
+        let defaults = UserDefaults(suiteName: "com.gouzuang.meloX.preview") ?? .standard
+        let settings = AppSettings(defaults: defaults)
+        settings.hasCompletedOnboarding = true
+        settings.setAppLanguage(.simplifiedChinese)
+        settings.lyricsTranslationEnabled = true
+        settings.playerVolumeControlMode = .independent
+        settings.lastSelectedTab = .home
+
+        let api = NeteaseAPI(settings: settings)
+        let library = LibraryStore(api: api, settings: settings)
+        let cloud = CloudMusicStore(api: api, settings: settings)
+        let downloads = DownloadStore(api: api, settings: settings)
+        let lyricsNotifications = LyricsNotificationController(
+            preferences: settings.lyricsNotifications
+        )
+        let player = PlayerStore(
+            api: api,
+            settings: settings,
+            library: library,
+            downloads: downloads,
+            lyricsNotificationController: lyricsNotifications,
+            onPlaybackRecorded: { _ in }
+        )
+        let listenTogether = ListenTogetherStore(api: api, player: player)
+        let lyricService = LyricsService(api: api, settings: settings, library: library)
+        let lyrics = LyricsStore(service: lyricService)
+        let floatingLyrics = FloatingLyricsController(
+            player: player,
+            settings: settings,
+            lyricsStore: lyrics
+        )
+        let screenAwakeCoordinator = ScreenAwakeCoordinator()
+
+        player.loadDesignPreviewState(
+            karaokeEnabled: karaokeEnabled,
+            karaokeVocalLevel: karaokeVocalLevel,
+            karaokeStatus: karaokeStatus
+        )
+        lyrics.loadDesignPreviewLyrics(for: player.currentSong)
+
+        self.settings = settings
+        self.api = api
+        self.library = library
+        self.cloud = cloud
+        self.downloads = downloads
+        self.lyricsNotifications = lyricsNotifications
+        self.player = player
+        self.listenTogether = listenTogether
+        self.lyrics = lyrics
+        self.floatingLyrics = floatingLyrics
+        self.screenAwakeCoordinator = screenAwakeCoordinator
+    }
+}
+
+struct MeloXSimulatedWindowContainer<Content: View>: View {
+    let size: CGSize
+    let showsWindowChrome: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GeometryReader { hostProxy in
+            let availWidth = max(hostProxy.size.width - 24, 1)
+            let availHeight = max(hostProxy.size.height - 52, 1)
+            let scale = min(1, availWidth / size.width, availHeight / size.height)
+            let scaledWidth = size.width * scale
+            let scaledHeight = size.height * scale
+
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.14, green: 0.16, blue: 0.22),
+                        Color(red: 0.08, green: 0.09, blue: 0.13),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+
+                VStack(spacing: 12) {
+                    content()
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .overlay(alignment: .topLeading) {
+                            if showsWindowChrome {
+                                simulatedTrafficLights
+                                    .padding(.leading, 12)
+                                    .padding(.top, 12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(.white.opacity(0.18), lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                        .scaleEffect(scale)
+                        .frame(width: scaledWidth, height: scaledHeight)
+                        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+
+                    Text(
+                        scale < 0.999
+                            ? "\(Int(size.width)) × \(Int(size.height)) pt (scaled \(Int((scale * 100).rounded()))%)"
+                            : "\(Int(size.width)) × \(Int(size.height)) pt"
+                    )
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.65))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var simulatedTrafficLights: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 9, height: 9)
+            Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 9, height: 9)
+            Circle().fill(Color(red: 0.15, green: 0.78, blue: 0.33)).frame(width: 9, height: 9)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: .capsule)
+        .overlay {
+            Capsule().stroke(.white.opacity(0.22), lineWidth: 0.5)
+        }
     }
 }
 #endif

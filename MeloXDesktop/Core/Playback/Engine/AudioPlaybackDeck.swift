@@ -31,6 +31,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var outputSampleRate: Double = MDXSTFTProcessor.sampleRate
     private var isKaraokeEnabled = false
     private var isVocalProcessingActive = false
+    private var allowsStandbyVocalPreparation = false
     private var vocalPreparationTask: Task<Void, Never>?
     private var preparingVocalItemID: UUID?
     private let equalizer: AudioEqualizerProcessor
@@ -52,6 +53,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     }
 
     var hasCurrentItem: Bool { itemID != nil }
+    var currentVocalStatus: KaraokeVocalStatus { vocalAttenuator.currentStatus }
     var isReady: Bool { state == .playing || state == .paused }
     var currentPlaybackTime: TimeInterval? {
         guard let player, !isSeeking, initialSeek == nil else { return nil }
@@ -179,7 +181,24 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             return
         }
         player.seek(to: max(seconds, 0))
-        player.resume()
+        if player.state == .paused {
+            player.resume()
+        }
+    }
+
+    func reconcileSeekStateIfNeeded() {
+        guard isSeeking, initialSeek == nil, let player,
+              player.state == .playing, !player.isSeeking else {
+            return
+        }
+        isSeeking = false
+        if !wantsPlayback { player.pause() }
+        player.volume = outputVolume
+        player.setPresentationEnabled(wantsPlayback)
+        transition(to: wantsPlayback ? .playing : .paused)
+        loadContinuation?.resume(returning: true)
+        loadContinuation = nil
+        onSeekCompleted?()
     }
 
     func setEqualizerConfiguration(_ configuration: AudioEqualizerConfiguration) {
@@ -204,11 +223,17 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         vocalAttenuator.setActiveDeck(isActive)
         updateFullTrackVocalPreparation()
     }
+    func setStandbyVocalPreparationAllowed(_ allowed: Bool) {
+        guard allowsStandbyVocalPreparation != allowed else { return }
+        allowsStandbyVocalPreparation = allowed
+        updateFullTrackVocalPreparation()
+    }
 
     func clear() {
         vocalPreparationTask?.cancel()
         vocalPreparationTask = nil
         preparingVocalItemID = nil
+        allowsStandbyVocalPreparation = false
         itemID = nil
         itemIdentifier = nil
         source = nil
@@ -233,7 +258,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
 
     private func updateFullTrackVocalPreparation() {
         guard isKaraokeEnabled,
-              isVocalProcessingActive,
+              (isVocalProcessingActive || allowsStandbyVocalPreparation),
               channelCount <= 2,
               let id = itemID,
               let karaokeSource = makeKaraokeAudioSource() else {
@@ -251,9 +276,10 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         preparingVocalItemID = id
         let sampleRate = outputSampleRate
         let attenuator = vocalAttenuator
+        let priority: TaskPriority = isVocalProcessingActive ? .userInitiated : .utility
         attenuator.beginFullTrackPreparation(for: id)
 
-        vocalPreparationTask = Task { [weak self, attenuator] in
+        vocalPreparationTask = Task(priority: priority) { [weak self, attenuator] in
             do {
                 let stem = try await FullTrackVocalSeparator.shared.separate(
                     source: karaokeSource,
@@ -292,10 +318,14 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         let cacheKey: String
         if let key = source.cacheKey {
             cacheKey = key
-        } else if let itemIdentifier {
-            cacheKey = "song:\(itemIdentifier)|fmt:\(source.format ?? "")|br:\(source.bitrate ?? 0)|q:\(source.quality?.rawValue ?? "")"
         } else {
-            cacheKey = source.url.absoluteString
+            cacheKey = KaraokeAudioSource.cacheKey(
+                songID: itemIdentifier,
+                url: source.url,
+                format: source.format,
+                bitrate: source.bitrate,
+                qualityRawValue: source.quality?.rawValue
+            )
         }
         return KaraokeAudioSource(
             url: resolvedURL,

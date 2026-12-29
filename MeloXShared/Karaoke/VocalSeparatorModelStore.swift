@@ -10,33 +10,66 @@ nonisolated enum VocalSeparatorModelError: Error {
 /// MDX-Net CoreML model (`MDXVocalSeparator.mlpackage` -> `.mlmodelc`).
 /// Sharing one instance across both AutoMix decks avoids duplicating model
 /// weights in memory on iOS.
+///
+/// Lock separation:
+/// - `stateLock` guards only fast availability/URL metadata and is NEVER held
+///   during CoreML compilation or inference so callers querying `isAvailable`
+///   never stall behind ongoing separation.
+/// - `inferenceLock` serializes model loading and prediction calls.
 nonisolated final class VocalSeparatorModelStore: @unchecked Sendable {
     static let shared = VocalSeparatorModelStore()
 
-    private let lock = NSLock()
+    private let stateLock = NSLock()
+    private let inferenceLock = NSLock()
+
     private var model: MLModel?
     private var cachedDimT: Int?
+    private var hasLoadedModel = false
     private var didFailToLoad = false
     private var customModelURL: URL?
+    private var cachedURLAvailable: Bool?
 
     private init() {}
 
     /// Optional override used by standalone verification harnesses.
     func setModelURL(_ url: URL?) {
-        lock.lock()
-        defer { lock.unlock() }
+        stateLock.lock()
         customModelURL = url
+        hasLoadedModel = false
+        didFailToLoad = false
+        cachedURLAvailable = nil
+        stateLock.unlock()
+
+        inferenceLock.lock()
         model = nil
         cachedDimT = nil
-        didFailToLoad = false
+        inferenceLock.unlock()
     }
 
     var isAvailable: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if model != nil { return true }
-        if didFailToLoad { return false }
-        return resolveModelURL() != nil
+        stateLock.lock()
+        if hasLoadedModel {
+            stateLock.unlock()
+            return true
+        }
+        if didFailToLoad {
+            stateLock.unlock()
+            return false
+        }
+        if let cachedURLAvailable {
+            stateLock.unlock()
+            return cachedURLAvailable
+        }
+        let custom = customModelURL
+        stateLock.unlock()
+
+        let available = Self.resolveModelURL(customModelURL: custom) != nil
+        stateLock.lock()
+        if customModelURL == custom {
+            cachedURLAvailable = available
+        }
+        stateLock.unlock()
+        return available
     }
 
     func dimT() throws -> Int {
@@ -49,8 +82,8 @@ nonisolated final class VocalSeparatorModelStore: @unchecked Sendable {
     }
 
     func predict(spectrogram: MLMultiArray) throws -> MLMultiArray {
-        lock.lock()
-        defer { lock.unlock() }
+        inferenceLock.lock()
+        defer { inferenceLock.unlock() }
         let loaded = try loadModelLocked().0
         let input = try MLDictionaryFeatureProvider(dictionary: [
             "spectrogram": MLFeatureValue(multiArray: spectrogram),
@@ -63,8 +96,8 @@ nonisolated final class VocalSeparatorModelStore: @unchecked Sendable {
     }
 
     private func loadModelAndDimT() throws -> (MLModel, Int) {
-        lock.lock()
-        defer { lock.unlock() }
+        inferenceLock.lock()
+        defer { inferenceLock.unlock() }
         return try loadModelLocked()
     }
 
@@ -72,8 +105,17 @@ nonisolated final class VocalSeparatorModelStore: @unchecked Sendable {
         if let model, let cachedDimT {
             return (model, cachedDimT)
         }
-        guard let url = resolveModelURL() else {
-            didFailToLoad = true
+        stateLock.lock()
+        let custom = customModelURL
+        stateLock.unlock()
+
+        guard let url = Self.resolveModelURL(customModelURL: custom) else {
+            stateLock.lock()
+            if customModelURL == custom {
+                didFailToLoad = true
+                cachedURLAvailable = false
+            }
+            stateLock.unlock()
             throw VocalSeparatorModelError.modelNotFound
         }
         let configuration = MLModelConfiguration()
@@ -91,11 +133,17 @@ nonisolated final class VocalSeparatorModelStore: @unchecked Sendable {
         let dimT = (shape?.count == 4 && shape![3] > 0) ? shape![3] : MDXSTFTProcessor.defaultDimT
         model = loaded
         cachedDimT = dimT
-        didFailToLoad = false
+        stateLock.lock()
+        if customModelURL == custom {
+            hasLoadedModel = true
+            didFailToLoad = false
+            cachedURLAvailable = true
+        }
+        stateLock.unlock()
         return (loaded, dimT)
     }
 
-    private func resolveModelURL() -> URL? {
+    private static func resolveModelURL(customModelURL: URL?) -> URL? {
         if let customModelURL {
             return FileManager.default.fileExists(atPath: customModelURL.path) ? customModelURL : nil
         }

@@ -24,7 +24,7 @@ struct FoliaLuminousVisualizer: View {
         Canvas { context, size in
             guard size.width > 10, size.height > 10 else { return }
 
-            guard let line = input.runtime.activeLine ?? input.runtime.recentCompletedLine else {
+            guard let line = input.runtime.displayLine else {
                 return
             }
 
@@ -70,7 +70,9 @@ struct FoliaLuminousVisualizer: View {
             let exitFadeWindow = line.index + 1 < input.document.lines.count
                 ? max(min(line.renderEndTime - line.endTime, 0.75), 0.25)
                 : 1.0
-            let exitAlpha = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / exitFadeWindow) : 1.0
+            let rawExitAlpha = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / exitFadeWindow) : 1.0
+            let restingFloor = 0.48 + (input.reduceMotion ? 0 : sin(input.visualTime * 1.4) * 0.05)
+            let exitAlpha = input.runtime.isInterlude ? max(rawExitAlpha, restingFloor) : rawExitAlpha
             let lineAlpha = enterAlpha * exitAlpha
             guard lineAlpha > 0.01 else { return }
 

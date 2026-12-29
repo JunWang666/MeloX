@@ -143,10 +143,12 @@ struct FoliaLumiereVisualizer: View {
             }
 
             // 4. Lyrics illuminated by sweeping light beams & singing progress
-            if let line = input.runtime.activeLine ?? input.runtime.recentCompletedLine, !line.text.isEmpty {
+            if let line = input.runtime.displayLine, !line.text.isEmpty {
                 let playTime = input.playbackTime
                 let exitElapsed = max(0, playTime - line.endTime)
-                let lineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.9) : 1.0
+                let rawLineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.9) : 1.0
+                let restingFloor = 0.48 + (input.reduceMotion ? 0 : sin(input.visualTime * 1.4) * 0.05)
+                let lineFade = input.runtime.isInterlude ? max(rawLineFade, restingFloor) : rawLineFade
                 if lineFade > 0.01 {
                     let words = line.words.isEmpty ? [
                         FoliaWord(id: line.id, index: 0, text: line.text, startTime: line.startTime, endTime: line.endTime, graphemes: line.graphemes, isCJK: FoliaLyricDocument.containsCJK(line.text))

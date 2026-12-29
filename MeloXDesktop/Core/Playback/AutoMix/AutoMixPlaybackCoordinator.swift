@@ -15,6 +15,8 @@ final class AutoMixPlaybackCoordinator {
     var onPlaybackHandoff: ((PreparedAutoMixContext) -> Void)?
     var onTransitionCompleted:
         ((PreparedAutoMixContext) -> Void)?
+    var onIncomingSourceResolved:
+        ((Song, PlaybackSource) -> Void)?
 
     private struct Attempt: Equatable {
         let outgoingSongID: Int
@@ -138,6 +140,10 @@ final class AutoMixPlaybackCoordinator {
                         for: incomingSong
                     )
                 try Task.checkCancellation()
+                guard generation == self.preparationGeneration else {
+                    return
+                }
+                self.onIncomingSourceResolved?(incomingSong, incomingSource.source)
 
                 let analysis = await self.analysis(
                     configuration: configuration,

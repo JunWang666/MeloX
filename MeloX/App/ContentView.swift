@@ -4,7 +4,14 @@ import UIKit
 private struct LyricsLoadRequest: Equatable {
     let songID: Int?
     let preference: LyricSourcePreference
+    let amllEnabled: Bool
+    let qqMusicEnabled: Bool
     let customSource: CustomLyricsSource?
+}
+
+private struct LyricsPreloadRequest: Equatable {
+    let songID: Int?
+    let cacheTag: String
 }
 
 private enum ContentSheet: String, Identifiable {
@@ -170,9 +177,21 @@ struct ContentView: View {
                 await startHeartModeOnLaunchIfNeeded()
             }
             .task(id: LyricsLoadRequest(
-                songID: player.currentSong?.id, preference: settings.lyricsSourcePreference,
+                songID: player.currentSong?.id,
+                preference: settings.lyricsSourcePreference,
+                amllEnabled: settings.lyricsAMLLSourceEnabled,
+                qqMusicEnabled: settings.lyricsQQMusicSourceEnabled,
                 customSource: settings.lyricsSourcePreference == .custom ? settings.customLyrics.selected : nil
             )) { await synchronizeLyrics() }
+            .task(id: LyricsPreloadRequest(
+                songID: (player.autoMixIncomingSong ?? player.nextUpcomingSong)?.id,
+                cacheTag: lyricsCacheTag
+            )) {
+                lyrics.preload(
+                    for: player.autoMixIncomingSong ?? player.nextUpcomingSong,
+                    cacheTag: lyricsCacheTag
+                )
+            }
             .task {
                 await floatingLyrics.monitor()
             }
@@ -321,12 +340,24 @@ struct ContentView: View {
             .appLaunchExperience()
     }
 
+    private var lyricsCacheTag: String {
+        let customID = settings.lyricsSourcePreference == .custom
+            ? (settings.customLyrics.selected?.id.uuidString ?? "none")
+            : ""
+        return "\(settings.lyricsSourcePreference.rawValue)|\(settings.lyricsAMLLSourceEnabled)|\(settings.lyricsQQMusicSourceEnabled)|\(customID)"
+    }
+
     private func synchronizeLyrics() async {
         let song = player.currentSong
         let lyricSong = song?.isPodcastProgram == true ? nil : song
-        await lyrics.load(for: lyricSong)
+        let cacheTag = lyricsCacheTag
+        await lyrics.load(for: lyricSong, cacheTag: cacheTag)
         guard !Task.isCancelled else { return }
         player.setNowPlayingLyrics(lyrics.lyrics, for: lyricSong?.id)
+        lyrics.preload(
+            for: player.autoMixIncomingSong ?? player.nextUpcomingSong,
+            cacheTag: cacheTag
+        )
     }
 
     private func startHeartModeOnLaunchIfNeeded() async {

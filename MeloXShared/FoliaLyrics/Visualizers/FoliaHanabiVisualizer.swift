@@ -52,7 +52,7 @@ struct FoliaHanabiVisualizer: View {
 
             let t = input.reduceMotion ? 0.0 : input.visualTime
             let playTime = input.playbackTime
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
             let isChorus = activeLine?.isChorus == true
 
             // 1. Deep summer-festival night sky gradient
@@ -96,7 +96,9 @@ struct FoliaHanabiVisualizer: View {
             // 5. Block-styled candy-colored lyric typography with subtle swing rotation
             if let line = activeLine, !line.text.isEmpty {
                 let exitElapsed = max(0, playTime - line.endTime)
-                let lineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.85) : 1.0
+                let rawLineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.85) : 1.0
+                let restingFloor = 0.48 + (input.reduceMotion ? 0 : sin(input.visualTime * 1.4) * 0.05)
+                let lineFade = input.runtime.isInterlude ? max(rawLineFade, restingFloor) : rawLineFade
                 if lineFade > 0.01 {
                     let swingDeg = input.reduceMotion ? 0 : sin(t * 0.55 + Double(line.index)) * 2.8 * input.intensity.rotationScale
                     drawLyricBlocks(line: line, size: size, swingDeg: swingDeg, fade: lineFade, in: &context)

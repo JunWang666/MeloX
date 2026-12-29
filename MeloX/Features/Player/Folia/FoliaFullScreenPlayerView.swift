@@ -7,6 +7,9 @@ struct FoliaFullScreenPlayerView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LyricsStore.self) private var lyricsStore
     @Environment(AppSettings.self) private var settings
+    #if DEBUG
+    @Environment(\.previewFoliaPlayerExpanded) private var previewFoliaPlayerExpanded
+    #endif
 
     let song: Song
     let lyrics: [LyricLine]
@@ -19,6 +22,33 @@ struct FoliaFullScreenPlayerView: View {
 
     private var needsAudioSpectrum: Bool {
         player.isPlaying && scenePhase == .active && !accessibilityReduceMotion
+    }
+
+    private var initiallyExpanded: Bool {
+        #if DEBUG
+        if previewFoliaPlayerExpanded { return true }
+        #endif
+        #if DEBUG && targetEnvironment(simulator)
+        return MeloXDesignPreview.isEnabled
+            && ProcessInfo.processInfo.environment["MELOX_UI_FOLIA_EXPANDED"] == "1"
+        #else
+        return false
+        #endif
+    }
+
+    private var autoMixTransition: FoliaTrackTransitionContext? {
+        guard let progress = player.autoMixTransitionProgress else { return nil }
+        let incoming = player.autoMixIncomingSong
+        let title = incoming?.name ?? player.autoMixIncomingSongName ?? ""
+        guard !title.isEmpty || incoming != nil else { return nil }
+        return FoliaTrackTransitionContext(
+            incomingSongID: incoming?.id ?? -1,
+            incomingTitle: title,
+            incomingArtist: incoming?.artistText ?? "",
+            incomingArtworkURL: incoming?.album?.artworkURL,
+            progress: progress,
+            isAutoMix: true
+        )
     }
 
     private var playlistOptions: [FoliaPlaylistOption] {
@@ -81,6 +111,8 @@ struct FoliaFullScreenPlayerView: View {
                 : nil,
             usesSystemVolumeSlider: settings.playerVolumeControlMode == .system,
             onSwitchFullScreenStyle: onSwitchToSkyline,
+            initialPlayerExpanded: initiallyExpanded,
+            autoMixTransition: autoMixTransition,
             onExit: onDismiss,
             queueContent: {
                 NowPlayingQueuePage(

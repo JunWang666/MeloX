@@ -95,6 +95,23 @@ struct DesktopNowPlayingWindow: View {
                     .zIndex(200)
                 }
             }
+            .overlay(alignment: .top) {
+                if model.player.isKaraokeEnabled && model.player.karaokeStatus.isPreparing {
+                    KaraokePreparationToastView(
+                        status: model.player.karaokeStatus,
+                        onCancel: { model.player.cancelKaraokePreparation() }
+                    )
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .top)
+                                .combined(with: .opacity)
+                                .combined(with: .scale(scale: 0.94))
+                    )
+                    .padding(.top, 16)
+                    .zIndex(250)
+                }
+            }
             .frame(
                 width: proxy.size.width,
                 height: proxy.size.height,
@@ -102,6 +119,12 @@ struct DesktopNowPlayingWindow: View {
             )
             .clipped()
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: showsFoliaFullScreen)
+            .animation(
+                reduceMotion
+                    ? .easeInOut(duration: 0.18)
+                    : .spring(response: 0.34, dampingFraction: 0.82),
+                value: model.player.isKaraokeEnabled && model.player.karaokeStatus.isPreparing
+            )
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 980, minHeight: 540)

@@ -82,7 +82,7 @@ struct FoliaMiroVisualizer: View {
                 with: .color(inkColor.opacity(0.20))
             )
 
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
             let displayIdx = (activeLine?.index ?? 0) + 1
             let numText = context.resolve(
                 Text(verbatim: String(format: "%02d", max(0, displayIdx)))

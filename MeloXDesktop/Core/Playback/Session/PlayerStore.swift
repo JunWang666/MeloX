@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import OSLog
@@ -55,6 +56,7 @@ final class PlayerStore {
     private(set) var autoMixTransitionKind:
         AutoMixTransitionKind?
     private(set) var autoMixIncomingSongName: String?
+    private(set) var autoMixIncomingSong: Song?
     private(set) var queueModeIndicator:
         QueuePlaybackModeIndicator?
     private(set) var currentBeatTimeline:
@@ -66,6 +68,10 @@ final class PlayerStore {
     private(set) var isKaraokeEnabled = false
     private(set) var karaokeVocalLevel: Float = KaraokeVocalConfiguration.defaultActiveVocalLevel
     private(set) var karaokeStatus: KaraokeVocalStatus = .idle
+    @ObservationIgnored private var prefersKaraokeForMusic = false
+    @ObservationIgnored private var lastNonMaxKaraokeVocalLevel: Float = KaraokeVocalConfiguration.defaultActiveVocalLevel
+    @ObservationIgnored private var karaokePreloadTask: Task<Void, Never>?
+    @ObservationIgnored private var karaokePreloadKey: String?
 
     var isKaraokeAvailableForCurrentSong: Bool {
         currentSong != nil && currentSong?.isPodcastProgram != true
@@ -97,6 +103,17 @@ final class PlayerStore {
         playbackQueue.upcomingIndices(
             wraps: repeatMode == .all
         )
+    }
+    var nextUpcomingSong: Song? {
+        guard repeatMode != .one, currentSong?.isPodcastProgram != true else {
+            return nil
+        }
+        guard let candidate = playbackQueue.nextSong(wraps: repeatMode == .all),
+              !candidate.isPodcastProgram else {
+            return nil
+        }
+        if candidate.id == currentSong?.id && queue.count <= 1 { return nil }
+        return candidate
     }
     var queueModeBadgeSystemImage: String? {
         queueModeIndicator?.systemImage
@@ -309,6 +326,10 @@ final class PlayerStore {
             lyricsNotificationController
         sleepTimer = PlaybackSleepTimer()
         karaokeVocalLevel = Float(min(max(settings.karaokeVocalLevel, 0), 1))
+        lastNonMaxKaraokeVocalLevel = karaokeVocalLevel < 0.99
+            ? karaokeVocalLevel
+            : KaraokeVocalConfiguration.defaultActiveVocalLevel
+        engine.setVocalAttenuation(isEnabled: false, vocalLevel: karaokeVocalLevel)
         bindEngine()
         bindAutoMixCoordinator()
         bindRemoteCommands()
@@ -883,7 +904,7 @@ final class PlayerStore {
     func seek(to seconds: TimeInterval) {
         let clamped = clampedPlaybackPosition(seconds)
         localStatistics.resetClock(position: clamped, at: Date())
-        cancelNextTrackPreparation()
+        cancelNextTrackPreparation(preservingKaraokePreload: true)
         progress = clamped
         reanchorPlaybackTimeline(to: clamped, rate: 0)
         seekRevision += 1
@@ -1133,28 +1154,53 @@ final class PlayerStore {
         if isKaraokeEnabled {
             setKaraokeEnabled(false)
         } else {
-            if karaokeVocalLevel >= 0.99 {
-                karaokeVocalLevel = KaraokeVocalConfiguration.defaultActiveVocalLevel
-                settings.karaokeVocalLevel = Double(karaokeVocalLevel)
-            }
-            setKaraokeEnabled(true)
+            enableKaraoke()
         }
     }
 
+    func enableKaraoke() {
+        if karaokeVocalLevel >= 0.99 {
+            karaokeVocalLevel = lastNonMaxKaraokeVocalLevel
+            settings.karaokeVocalLevel = Double(karaokeVocalLevel)
+        }
+        setKaraokeEnabled(true)
+    }
+
     func setKaraokeEnabled(_ enabled: Bool) {
+        prefersKaraokeForMusic = enabled
         let resolved = enabled && isKaraokeAvailableForCurrentSong
         isKaraokeEnabled = resolved
         engine.setVocalAttenuation(isEnabled: resolved, vocalLevel: karaokeVocalLevel)
+        if resolved {
+            prepareNextSongKaraokeIfNeeded()
+        } else {
+            cancelNextSongKaraokePreload()
+        }
     }
 
     func setKaraokeVocalLevel(_ level: Float) {
         let clamped = min(max(level, 0), 1)
         karaokeVocalLevel = clamped
-        settings.karaokeVocalLevel = Double(clamped)
+        if clamped < 0.99 {
+            lastNonMaxKaraokeVocalLevel = clamped
+            settings.karaokeVocalLevel = Double(clamped)
+        }
         if isKaraokeAvailableForCurrentSong {
+            prefersKaraokeForMusic = true
             isKaraokeEnabled = true
             engine.setVocalAttenuation(isEnabled: true, vocalLevel: clamped)
         }
+    }
+
+    func exitKaraokeFromMaxVocal() {
+        karaokeVocalLevel = lastNonMaxKaraokeVocalLevel
+        settings.karaokeVocalLevel = Double(karaokeVocalLevel)
+        setKaraokeEnabled(false)
+    }
+
+    func cancelKaraokePreparation() {
+        cancelNextSongKaraokePreload()
+        setKaraokeEnabled(false)
     }
 
     func applySpatialAudioSettings() {
@@ -1287,8 +1333,15 @@ final class PlayerStore {
             engine.unload()
         }
         currentSong = song
-        if song.isPodcastProgram && isKaraokeEnabled {
-            setKaraokeEnabled(false)
+        if song.isPodcastProgram {
+            if isKaraokeEnabled {
+                isKaraokeEnabled = false
+                engine.setVocalAttenuation(isEnabled: false, vocalLevel: karaokeVocalLevel)
+                cancelNextSongKaraokePreload()
+            }
+        } else if prefersKaraokeForMusic && !isKaraokeEnabled {
+            isKaraokeEnabled = true
+            engine.setVocalAttenuation(isEnabled: true, vocalLevel: karaokeVocalLevel)
         }
         let cachedDetailedSong = detailedPlaybackSongs[song.id]
         resolveCurrentSongAudioAvailability(
@@ -1359,6 +1412,7 @@ final class PlayerStore {
             let resolvedStartPosition = estimatedProgress()
             await engine.load(
                 source,
+                identifier: song.id,
                 startAt: resolvedStartPosition,
                 autoplay: shouldAutoplay
             )
@@ -1431,7 +1485,11 @@ final class PlayerStore {
 
     private func bindEngine() {
         engine.onVocalStatusChanged = { [weak self] status in
-            self?.karaokeStatus = status
+            guard let self else { return }
+            self.karaokeStatus = status
+            if !status.isPreparing && self.isKaraokeEnabled {
+                self.prepareNextSongKaraokeIfNeeded()
+            }
         }
         engine.onStateChanged = { [weak self] state in
             guard let self else { return }
@@ -1541,6 +1599,7 @@ final class PlayerStore {
                 return
             }
             self.autoMixTransitionKind = plan.kind
+            self.autoMixIncomingSong = context.incomingSong
             self.autoMixIncomingSongName =
                 context.incomingSong.name
             self.autoMixTransitionProgress = 0
@@ -1560,8 +1619,12 @@ final class PlayerStore {
             guard let self else { return }
             self.autoMixTransitionProgress = nil
             self.autoMixTransitionKind = nil
+            self.autoMixIncomingSong = nil
             self.autoMixIncomingSongName = nil
             self.prepareNextTrackIfNeeded()
+        }
+        autoMixCoordinator.onIncomingSourceResolved = { [weak self] song, source in
+            self?.preseparateNextSongKaraoke(song: song, resolvedSource: source)
         }
     }
 
@@ -2018,6 +2081,98 @@ final class PlayerStore {
             incomingSong: nextSong,
             configuration: settings.autoMix.configuration
         )
+        prepareNextSongKaraokeIfNeeded()
+    }
+
+    private func prepareNextSongKaraokeIfNeeded() {
+        guard isKaraokeEnabled,
+              !karaokeStatus.isPreparing,
+              repeatMode != .one,
+              let nextSong = nextUpcomingSong,
+              !nextSong.isPodcastProgram else {
+            return
+        }
+        preseparateNextSongKaraoke(song: nextSong, resolvedSource: nil)
+    }
+
+    private func preseparateNextSongKaraoke(
+        song: Song,
+        resolvedSource: PlaybackSource?
+    ) {
+        guard isKaraokeEnabled,
+              !song.isPodcastProgram,
+              !karaokeStatus.isPreparing else {
+            return
+        }
+        let key = "\(currentSong?.id ?? 0)->\(song.id)"
+        if karaokePreloadKey == key {
+            return
+        }
+        karaokePreloadTask?.cancel()
+        karaokePreloadKey = key
+
+        let cachedDetailedSong = detailedPlaybackSongs[song.id]
+        karaokePreloadTask = Task(priority: .utility) { [weak self, api, downloads] in
+            do {
+                let source: PlaybackSource
+                if let resolvedSource {
+                    source = resolvedSource
+                } else if let ref = song.musicSource {
+                    source = try await MusicSourceLibrary.shared.resolve(ref)
+                } else if LocalMusicLibrary.identifiers.contains(song.id) {
+                    source = try await LocalMusicLibrary.shared.source(for: song.id)
+                } else if let downloaded = downloads.localPlaybackSource(songID: song.id) {
+                    source = downloaded
+                } else if let cachedDetailedSong {
+                    source = try await api.playbackSource(for: cachedDetailedSong)
+                } else {
+                    source = try await api.playbackSource(id: song.id)
+                }
+
+                guard !Task.isCancelled else { return }
+                let shouldContinue = await MainActor.run { [weak self] in
+                    guard let self else { return false }
+                    return self.isKaraokeEnabled && self.nextUpcomingSong?.id == song.id
+                }
+                guard shouldContinue else { return }
+
+                let format = await AudioPlaybackFormat.load(from: source.url)
+                guard !Task.isCancelled, (format?.channelCount ?? 2) <= 2 else { return }
+
+                let cacheKey: String
+                if let key = source.cacheKey {
+                    cacheKey = key
+                } else {
+                    cacheKey = KaraokeAudioSource.cacheKey(
+                        songID: song.id,
+                        url: source.url,
+                        format: source.format,
+                        bitrate: source.bitrate,
+                        qualityRawValue: source.quality?.rawValue
+                    )
+                }
+                let karaokeSource = KaraokeAudioSource(
+                    url: source.url,
+                    headers: source.headers,
+                    formatHint: source.format,
+                    cacheKey: cacheKey,
+                    folderAccess: source.folderAccess
+                )
+                _ = try await FullTrackVocalSeparator.shared.separate(
+                    source: karaokeSource,
+                    targetSampleRate: format?.sampleRate ?? MDXSTFTProcessor.sampleRate,
+                    onProgress: { _ in }
+                )
+            } catch {
+                // Speculative pre-separation failure falls back to on-demand preparation.
+            }
+        }
+    }
+
+    private func cancelNextSongKaraokePreload() {
+        karaokePreloadTask?.cancel()
+        karaokePreloadTask = nil
+        karaokePreloadKey = nil
     }
 
     private func preloadNextTrackIfNeeded(_ song: Song?) {
@@ -2066,10 +2221,14 @@ final class PlayerStore {
         engine.cancelPreload()
     }
 
-    private func cancelNextTrackPreparation() {
+    private func cancelNextTrackPreparation(preservingKaraokePreload: Bool = false) {
+        if !preservingKaraokePreload {
+            cancelNextSongKaraokePreload()
+        }
         cancelNextTrackPreload()
         autoMixTransitionProgress = nil
         autoMixTransitionKind = nil
+        autoMixIncomingSong = nil
         autoMixIncomingSongName = nil
         autoMixCoordinator.cancel()
     }
@@ -2125,6 +2284,8 @@ final class PlayerStore {
         nowPlayingLyrics = []
         publishedNowPlayingLyricID = nil
         publishedLyricsLiveActivity = nil
+        karaokePreloadKey = nil
+        engine.setVocalAttenuation(isEnabled: isKaraokeEnabled, vocalLevel: karaokeVocalLevel)
 
         nowPlayingSession.setSong(
             context.incomingSong,

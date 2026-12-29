@@ -3,6 +3,7 @@ import SwiftUI
 #if os(iOS)
 import AVKit
 import MediaPlayer
+import UIKit
 #elseif os(macOS)
 import AVKit
 #endif
@@ -78,16 +79,18 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let availableWidth = max(proxy.size.width - topBarHorizontalPadding * 2, 252)
-            let availableHeight = max(proxy.size.height - 24, 340)
+            let topInset = topControlsInset(for: proxy)
+            let trailingInset = trailingControlsInset(for: proxy)
+            let availableWidth = max(proxy.size.width - topBarHorizontalPadding - trailingInset, 252)
+            let availableHeight = max(proxy.size.height - topInset - 12, 220)
             let cardWidth = min(308, max(252, availableWidth))
             let innerWidth = cardWidth - expandedCardPadding * 2
             let hasVolume = (volume != nil && onSetVolume != nil) || usesSystemVolumeSlider
             let nowPlayingControlsHeight: CGFloat = 14 + 38 + 14 + 42 + 10 + 48 + (hasVolume ? 38 : 0)
             let chromeOverhead: CGFloat = expandedCardPadding * 2 + 10 + 0.5 + 10 + 40
-            let maxPanelHeight = max(290, availableHeight - chromeOverhead)
-            let artworkSize = min(innerWidth, max(136, maxPanelHeight - nowPlayingControlsHeight))
-            let panelHeight = artworkSize + nowPlayingControlsHeight
+            let maxPanelHeight = max(180, availableHeight - chromeOverhead)
+            let artworkSize = min(innerWidth, max(64, maxPanelHeight - nowPlayingControlsHeight))
+            let panelHeight = min(maxPanelHeight, artworkSize + nowPlayingControlsHeight)
             let totalExpandedHeight = panelHeight + chromeOverhead
 
             let shellWidth: CGFloat = isPlayerExpanded ? cardWidth : collapsedPillWidth
@@ -95,11 +98,11 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
             let shellCornerRadius: CGFloat = isPlayerExpanded ? expandedCardCornerRadius : topBarButtonSize * 0.5
             let shellShape = RoundedRectangle(cornerRadius: shellCornerRadius, style: .continuous)
 
-            ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topTrailing) {
                 // Child 1: Collapsed capsule trigger
                 collapsedPillButton
-                    .frame(width: collapsedPillWidth, height: topBarButtonSize, alignment: .leading)
-                    .scaleEffect(isPlayerExpanded ? 1.04 : 1.0, anchor: .topLeading)
+                    .frame(width: collapsedPillWidth, height: topBarButtonSize, alignment: .trailing)
+                    .scaleEffect(isPlayerExpanded ? 1.04 : 1.0, anchor: .topTrailing)
                     .opacity(isPlayerExpanded ? 0 : 1)
                     .animation(
                         accessibilityReduceMotion
@@ -118,10 +121,10 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
                     panelHeight: panelHeight
                 )
                 .padding(expandedCardPadding)
-                .frame(width: cardWidth, height: totalExpandedHeight, alignment: .topLeading)
+                .frame(width: cardWidth, height: totalExpandedHeight, alignment: .topTrailing)
                 .scaleEffect(
                     isPlayerExpanded ? 1.0 : (accessibilityReduceMotion ? 1.0 : 0.72),
-                    anchor: .topLeading
+                    anchor: .topTrailing
                 )
                 .opacity(isPlayerExpanded ? 1 : 0)
                 .animation(
@@ -135,7 +138,7 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
                 .allowsHitTesting(isPlayerExpanded)
                 .accessibilityHidden(!isPlayerExpanded)
             }
-            .frame(width: shellWidth, height: shellHeight, alignment: .topLeading)
+            .frame(width: shellWidth, height: shellHeight, alignment: .topTrailing)
             .background {
                 shellShape.fill(Color.black.opacity(isPlayerExpanded ? 0.32 : 0.0))
             }
@@ -148,10 +151,11 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
                 y: isPlayerExpanded ? 12 : 4
             )
             .animation(morphAnimation, value: isPlayerExpanded)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, topBarHorizontalPadding)
-            .padding(.top, 12)
-            .background(alignment: .topLeading) {
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .padding(.leading, topBarHorizontalPadding)
+            .padding(.trailing, trailingInset)
+            .padding(.top, topInset)
+            .background(alignment: .topTrailing) {
                 // Hidden natural-width measurer keeps the collapsed pill tightly sized to text length.
                 collapsedPillLabel
                     .fixedSize(horizontal: true, vertical: false)
@@ -1314,6 +1318,18 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
         #else
         18
         #endif
+    }
+
+    private func topControlsInset(for proxy: GeometryProxy) -> CGFloat {
+        #if os(iOS)
+        return 12
+        #else
+        return 12
+        #endif
+    }
+
+    private func trailingControlsInset(for proxy: GeometryProxy) -> CGFloat {
+        topBarHorizontalPadding
     }
 
     private var topBarButtonSize: CGFloat {

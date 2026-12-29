@@ -11,28 +11,122 @@ final class LyricsStore {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
 
+    private struct PreloadedLyrics {
+        let cacheTag: String
+        let resolved: ResolvedLyrics
+        let isComplete: Bool
+    }
+
     @ObservationIgnored
     private let service: LyricsService
 
     @ObservationIgnored
     private var loadGeneration = 0
 
+    @ObservationIgnored
+    private var preloaded: [Int: PreloadedLyrics] = [:]
+
+    @ObservationIgnored
+    private var preloadOrder: [Int] = []
+
+    @ObservationIgnored
+    private var preloadTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    private var preloadingKey: String?
+
     init(service: LyricsService) {
         self.service = service
     }
 
-    func load(for song: Song?) async {
+    func preload(for song: Song?, cacheTag: String = "") {
+        guard let song, !song.isPodcastProgram else { return }
+        if let existing = preloaded[song.id], existing.cacheTag == cacheTag, existing.isComplete {
+            return
+        }
+        let key = "\(song.id):\(cacheTag)"
+        if preloadingKey == key, preloadTask != nil {
+            return
+        }
+
+        preloadTask?.cancel()
+        preloadingKey = key
+
+        let artworkURL = song.album?.artworkURL
+        preloadTask = Task { @MainActor [weak self, service] in
+            async let warmPalette: Void = {
+                if let artworkURL {
+                    _ = await ArtworkAccentColorProvider.shared.detailAssets(
+                        for: artworkURL,
+                        fallbackPrefersDarkAppearance: true
+                    )
+                }
+            }()
+
+            do {
+                let resolved = try await service.load(
+                    for: LyricsSongMetadata(song: song)
+                ) { [weak self] update in
+                    guard let self, !Task.isCancelled else { return }
+                    self.storePreloaded(
+                        songID: song.id,
+                        cacheTag: cacheTag,
+                        resolved: update,
+                        isComplete: false
+                    )
+                }
+                await warmPalette
+                guard let self, !Task.isCancelled else { return }
+                self.storePreloaded(
+                    songID: song.id,
+                    cacheTag: cacheTag,
+                    resolved: resolved,
+                    isComplete: true
+                )
+            } catch {
+                await warmPalette
+            }
+
+            guard let self, self.preloadingKey == key else { return }
+            self.preloadingKey = nil
+            self.preloadTask = nil
+        }
+    }
+
+    func load(for song: Song?, cacheTag: String = "") async {
         loadGeneration += 1
         let generation = loadGeneration
 
-        songID = song?.id
-        lyrics = []
-        plainText = nil
-        source = nil
-        errorMessage = nil
-        isLoading = song != nil
+        guard let song else {
+            songID = nil
+            lyrics = []
+            plainText = nil
+            source = nil
+            errorMessage = nil
+            isLoading = false
+            return
+        }
 
-        guard let song else { return }
+        if let cached = preloaded[song.id], cached.cacheTag == cacheTag {
+            songID = song.id
+            lyrics = cached.resolved.lines
+            plainText = cached.resolved.plainText
+            source = cached.resolved.source
+            errorMessage = cached.isComplete && cached.resolved.lines.isEmpty && cached.resolved.plainText == nil
+                ? L10n.string("ui.error.lyrics.unavailable")
+                : nil
+            isLoading = !cached.isComplete && cached.resolved.lines.isEmpty && cached.resolved.plainText == nil
+            if cached.isComplete {
+                return
+            }
+        } else {
+            songID = song.id
+            lyrics = []
+            plainText = nil
+            source = nil
+            errorMessage = nil
+            isLoading = true
+        }
 
         do {
             let loaded = try await service.load(
@@ -50,6 +144,7 @@ final class LyricsStore {
             try Task.checkCancellation()
             guard generation == loadGeneration else { return }
 
+            storePreloaded(songID: song.id, cacheTag: cacheTag, resolved: loaded, isComplete: true)
             lyrics = loaded.lines
             plainText = loaded.plainText
             source = loaded.source
@@ -61,8 +156,29 @@ final class LyricsStore {
             return
         } catch {
             guard generation == loadGeneration else { return }
-            errorMessage = error.localizedDescription
+            if lyrics.isEmpty && plainText == nil {
+                errorMessage = error.localizedDescription
+            }
             isLoading = false
+        }
+    }
+
+    private func storePreloaded(
+        songID: Int,
+        cacheTag: String,
+        resolved: ResolvedLyrics,
+        isComplete: Bool
+    ) {
+        preloaded[songID] = PreloadedLyrics(
+            cacheTag: cacheTag,
+            resolved: resolved,
+            isComplete: isComplete
+        )
+        preloadOrder.removeAll { $0 == songID }
+        preloadOrder.append(songID)
+        while preloadOrder.count > 4 {
+            let evicted = preloadOrder.removeFirst()
+            preloaded.removeValue(forKey: evicted)
         }
     }
 

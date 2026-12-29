@@ -51,35 +51,47 @@ struct TextPVFullScreenPlayerView: View {
 
     private var chrome: some View {
         GeometryReader { proxy in
-            playerChrome(isLandscape: proxy.size.width > proxy.size.height)
+            let cornerAvoidance = NowPlayingCornerAvoidance(proxy: proxy)
+            playerChrome(
+                isLandscape: proxy.size.width > proxy.size.height,
+                cornerAvoidance: cornerAvoidance
+            )
         }
         .opacity(showsControls ? 1 : 0)
         .allowsHitTesting(showsControls)
         .accessibilityHidden(!showsControls)
     }
 
-    private func playerChrome(isLandscape: Bool) -> some View {
+    private func playerChrome(
+        isLandscape: Bool,
+        cornerAvoidance: NowPlayingCornerAvoidance
+    ) -> some View {
         ZStack {
             controlBackground(isLandscape: isLandscape)
 
             ViewThatFits(in: .vertical) {
-                chromeControls(isLandscape: isLandscape)
+                chromeControls(isLandscape: isLandscape, cornerAvoidance: cornerAvoidance)
 
                 ScrollView {
-                    chromeControls(isLandscape: isLandscape)
+                    chromeControls(isLandscape: isLandscape, cornerAvoidance: cornerAvoidance)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
             }
             .padding(.horizontal, isLandscape ? 32 : 28)
-            .safeAreaPadding(.top, 4)
-            .safeAreaPadding(.bottom, 8)
+            .padding(.bottom, cornerAvoidance.bottomSafePadding)
         }
     }
 
-    private func chromeControls(isLandscape: Bool) -> some View {
+    private func chromeControls(
+        isLandscape: Bool,
+        cornerAvoidance: NowPlayingCornerAvoidance
+    ) -> some View {
         VStack(spacing: 0) {
-            dismissalHandle
+            NowPlayingTopChromeBar(
+                cornerAvoidance: cornerAvoidance,
+                onDismiss: onDismiss
+            )
 
             Spacer(minLength: 0)
 
@@ -117,25 +129,16 @@ struct TextPVFullScreenPlayerView: View {
     }
 
     private var controls: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 8) {
             NowPlayingProgressControl(song: song)
             NowPlayingTransportControls()
             NowPlayingVolumeControl()
-            NowPlayingPageSelector(page: $page)
+            NowPlayingTabBar(
+                style: .compact(itemHeight: 42),
+                page: $page,
+                isPodcastProgram: song.isPodcastProgram
+            )
+            .padding(.top, 4)
         }
-    }
-
-    private var dismissalHandle: some View {
-        Button(action: onDismiss) {
-            Capsule()
-                .fill(.white.opacity(0.52))
-                .frame(width: 38, height: 5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .frame(height: 52)
-        .accessibilityLabel("ui.player.collapse")
-        .accessibilityHint("ui.player.collapse_hint")
     }
 }

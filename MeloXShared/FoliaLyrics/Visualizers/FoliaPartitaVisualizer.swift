@@ -35,11 +35,13 @@ struct FoliaPartitaVisualizer: View {
     var body: some View {
         Canvas { context, size in
             guard size.width > 10, size.height > 10 else { return }
-            guard let line = input.runtime.activeLine ?? input.runtime.recentCompletedLine else { return }
+            guard let line = input.runtime.displayLine else { return }
 
             let playTime = input.playbackTime
             let exitElapsed = playTime - line.endTime
-            let lineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.85) : 1.0
+            let rawLineFade = exitElapsed > 0 ? max(0, 1.0 - exitElapsed / 0.85) : 1.0
+            let restingFloor = 0.48 + (input.reduceMotion ? 0 : sin(input.visualTime * 1.4) * 0.05)
+            let lineFade = input.runtime.isInterlude ? max(rawLineFade, restingFloor) : rawLineFade
             guard lineFade > 0.01 else { return }
 
             let isCompact = size.width < 520

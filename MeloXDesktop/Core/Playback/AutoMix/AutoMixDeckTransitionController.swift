@@ -109,12 +109,23 @@ final class AutoMixDeckTransitionController {
         for deck in decks {
             deck.setVocalAttenuation(isEnabled: isEnabled, vocalLevel: vocalLevel)
         }
+        syncStandbyVocalPreseparation()
     }
 
     private func syncVocalProcessingActiveDecks(includeIncoming: Int? = nil) {
         for (index, deck) in decks.enumerated() {
             deck.setVocalProcessingActive(index == activeDeckIndex || index == includeIncoming)
         }
+        syncStandbyVocalPreseparation()
+    }
+
+    private func syncStandbyVocalPreseparation() {
+        let standbyIndex = standbyDeckIndex
+        let allowStandby = activeTransition == nil
+            && !activeDeck.currentVocalStatus.isPreparing
+            && decks[standbyIndex].hasCurrentItem
+        decks[activeDeckIndex].setStandbyVocalPreparationAllowed(false)
+        decks[standbyIndex].setStandbyVocalPreparationAllowed(allowStandby)
     }
 
     private func bindVocalStatus() {
@@ -122,6 +133,7 @@ final class AutoMixDeckTransitionController {
             deck.onVocalStatusChanged = { [weak self] status in
                 guard let self, index == self.activeDeckIndex else { return }
                 self.onVocalStatusChanged?(status)
+                self.syncStandbyVocalPreseparation()
             }
         }
     }
@@ -137,6 +149,7 @@ final class AutoMixDeckTransitionController {
         let deck = decks[standbyDeckIndex]
         guard await deck.load(source, identifier: identifier),
               !Task.isCancelled, deck.error == nil else { return nil }
+        syncStandbyVocalPreseparation()
         return deck.itemID
     }
 
@@ -156,6 +169,7 @@ final class AutoMixDeckTransitionController {
         deckGains = index == 0 ? [1, 0] : [0, 1]
         applyOutputVolumes()
         syncVocalProcessingActiveDecks()
+        onVocalStatusChanged?(activeDeck.currentVocalStatus)
         return true
     }
 
@@ -184,6 +198,7 @@ final class AutoMixDeckTransitionController {
         preparedTransition = PreparedTransition(
             identifier: identifier, deckIndex: deckIndex, itemID: itemID, plan: plan
         )
+        syncStandbyVocalPreseparation()
         startIfNeeded(wantsPlayback: wantsPlayback)
     }
 
@@ -222,6 +237,7 @@ final class AutoMixDeckTransitionController {
             wantsPlayback ? 1 : 0
         applyOutputVolumes()
         syncVocalProcessingActiveDecks()
+        onVocalStatusChanged?(activeDeck.currentVocalStatus)
         onTransitionProgress?(0)
     }
 
@@ -234,6 +250,7 @@ final class AutoMixDeckTransitionController {
         deckGains = [1, 0]
         applyOutputVolumes()
         syncVocalProcessingActiveDecks()
+        onVocalStatusChanged?(activeDeck.currentVocalStatus)
     }
 
     func setVolume(_ volume: Double) {
@@ -528,6 +545,7 @@ final class AutoMixDeckTransitionController {
               progress >= 0.5 else { return }
         transition.hasHandedOff = true
         activeDeckIndex = transition.incomingDeckIndex
+        onVocalStatusChanged?(activeDeck.currentVocalStatus)
         // Publish the new primary deck and its metadata in the same actor turn.
         onPlaybackHandoff?(transition.identifier)
     }
@@ -558,6 +576,7 @@ final class AutoMixDeckTransitionController {
         activeTransition = nil
         applyOutputVolumes()
         syncVocalProcessingActiveDecks()
+        onVocalStatusChanged?(activeDeck.currentVocalStatus)
         onActiveDeckChanged?()
         onTransitionProgress?(1)
         onTransitionCompleted?(

@@ -4,17 +4,14 @@ struct NowPlayingTabletPanels: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(AppSettings.self) private var settings
 
-    let pageTransition: NowPlayingTransitionCoordinator
+    let activePage: NowPlayingPage
     let song: Song
     let lyrics: [LyricLine]
     let lyricError: String?
     let highlightedLyricID: LyricLine.ID?
     let artworkNamespace: Namespace.ID
-    let focusAnchorOffset: CGFloat
+    var focusAnchorOffset: CGFloat? = nil
     let onLyricsContentPrepared: () -> Void
-
-    private var page: NowPlayingPage { pageTransition.page }
-    private var motion: NowPlayingMotionSpec.PageMotion { NowPlayingPageTransition.motion }
 
     var body: some View {
         ZStack {
@@ -22,50 +19,29 @@ struct NowPlayingTabletPanels: View {
                 song: song,
                 presentation: .tablet,
                 artworkNamespace: artworkNamespace,
-                isActive: page == .queue,
+                isActive: activePage == .queue,
                 usesArtworkTransition: false,
                 showsSongHeader: false
             )
-            .nowPlayingQueuePagePresentation(
-                visualState: motion.residentQueueState(
-                    selectedPage: page,
-                    transition: pageTransition.transition
-                ),
-                opacityTransition: pageTransition.queueOpacityTransition,
-                spatialTransition: pageTransition.queueSpatialTransition,
-                opacitySpec: pageTransition.queueOpacityTransition.targetProgress >= 1
-                    ? motion.queueOpacityPresentation
-                    : motion.queueOpacityDismissal,
-                presentationScale: motion.queuePresentationScale,
-                reducesMotion: accessibilityReduceMotion
-            )
-            .allowsHitTesting(page == .queue)
-            .accessibilityHidden(page != .queue)
+            .opacity(activePage == .queue ? 1 : 0)
+            .allowsHitTesting(activePage == .queue)
+            .accessibilityHidden(activePage != .queue)
 
             if settings.lyricsStyle == .appleMusic {
                 lyricsPage
-                    .nowPlayingLyricsPagePresentation(
-                        visualState: motion.residentLyricsState(
-                            selectedPage: page,
-                            transition: pageTransition.transition,
-                            isEntrancePresented: pageTransition.isLyricsEntrancePresented
-                        ),
-                        opacityTransition: pageTransition.lyricsOpacityTransition,
-                        spatialTransition: pageTransition.lyricsSpatialTransition,
-                        opacitySpec: pageTransition.lyricsOpacityTransition.targetProgress >= 1
-                            ? motion.lyricsOpacityPresentation
-                            : motion.lyricsOpacityDismissal,
-                        presentationScale: motion.lyricsPresentationScale,
-                        reducesMotion: accessibilityReduceMotion
-                    )
-                    .allowsHitTesting(page == .lyrics)
-                    .accessibilityHidden(page != .lyrics)
-            } else if page == .lyrics {
+                    .opacity(activePage == .lyrics ? 1 : 0)
+                    .allowsHitTesting(activePage == .lyrics)
+                    .accessibilityHidden(activePage != .lyrics)
+            } else if activePage == .lyrics {
                 lyricsPage
                     .transition(.opacity)
             }
         }
         .clipped()
+        .animation(
+            accessibilityReduceMotion ? nil : .easeInOut(duration: 0.22),
+            value: activePage
+        )
     }
 
     private var lyricsPage: some View {
@@ -74,7 +50,7 @@ struct NowPlayingTabletPanels: View {
             lyrics: lyrics,
             errorMessage: lyricError,
             highlightedLyricID: highlightedLyricID,
-            isActive: page == .lyrics,
+            isActive: activePage == .lyrics,
             presentation: .tablet,
             artworkNamespace: artworkNamespace,
             usesArtworkTransition: false,
@@ -84,7 +60,7 @@ struct NowPlayingTabletPanels: View {
         )
         .id(song.id)
         // Leave room inside the panel clip for word glow and expanding interlude dots.
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.top, NowPlayingTabletLayout.lyricsTopPadding)
     }
 }

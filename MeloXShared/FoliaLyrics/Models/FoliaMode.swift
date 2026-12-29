@@ -221,9 +221,18 @@ nonisolated enum FoliaMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var rendersDuringInterlude: Bool {
+    var rendersWithoutLyrics: Bool {
         switch self {
         case .monet, .miro, .lumiere, .nebbia, .metaphor, .hanabi, .tune, .machi:
+            true
+        default:
+            false
+        }
+    }
+
+    var rendersDuringInterlude: Bool {
+        switch self {
+        case .fume, .pendolo, .claddagh, .diorama, .still, .cappella, .monet, .miro, .lumiere, .nebbia, .metaphor, .hanabi, .tune, .machi:
             true
         default:
             false

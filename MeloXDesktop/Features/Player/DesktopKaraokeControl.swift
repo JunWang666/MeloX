@@ -1,18 +1,23 @@
 import SwiftUI
 
-/// Floating Apple Music Sing-style vertical vocal control for Desktop Now Playing.
+/// Apple Music Sing-style morphing vertical vocal control for Desktop Now Playing.
 struct DesktopNowPlayingKaraokeControl: View {
     @Environment(DesktopAppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isExpanded = false
     @State private var isDragging = false
+    @State private var dragLevel: CGFloat?
     @State private var isHovering = false
     @State private var collapseTask: Task<Void, Never>?
 
     private let buttonSize: CGFloat = 36
-    private let expandedHeight: CGFloat = 148
-    private let trackHeight: CGFloat = 96
+    private let expandedHeight: CGFloat = 132
+    private let iconSize: CGFloat = 16
+
+    private var currentHeight: CGFloat {
+        isExpanded ? expandedHeight : buttonSize
+    }
 
     var body: some View {
         let player = model.player
@@ -20,27 +25,7 @@ struct DesktopNowPlayingKaraokeControl: View {
         Color.clear
             .frame(width: buttonSize, height: buttonSize)
             .overlay(alignment: .bottom) {
-                ZStack(alignment: .leading) {
-                    if isDragging || (isExpanded && player.isKaraokeEnabled) {
-                        Text(statusLabel(for: player))
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(.black.opacity(0.55), in: .capsule)
-                            .fixedSize()
-                            .offset(x: -56, y: -(expandedHeight - buttonSize) * 0.45)
-                            .transition(.opacity)
-                            .allowsHitTesting(false)
-                    }
-
-                    surfacedCapsule(player: player)
-                        .frame(
-                            width: buttonSize,
-                            height: isExpanded ? expandedHeight : buttonSize,
-                            alignment: .bottom
-                        )
-                }
+                morphingControl(player: player)
             }
             .zIndex(isExpanded ? 20 : 0)
             .onHover { hovering in
@@ -54,6 +39,8 @@ struct DesktopNowPlayingKaraokeControl: View {
             .onChange(of: player.isKaraokeEnabled) { _, enabled in
                 if !enabled {
                     cancelCollapseTimer()
+                    isDragging = false
+                    dragLevel = nil
                     withAnimation(animation) {
                         isExpanded = false
                     }
@@ -64,121 +51,138 @@ struct DesktopNowPlayingKaraokeControl: View {
             }
     }
 
-    @ViewBuilder
-    private func surfacedCapsule(player: PlayerStore) -> some View {
-        let content = VStack(spacing: 0) {
-            if isExpanded {
-                verticalSlider(player: player)
-                    .frame(width: buttonSize, height: expandedHeight - buttonSize)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
-            }
-            micButton(player: player)
-        }
-
-        if #available(macOS 26.0, *) {
-            content
-                .glassEffect(.clear.interactive(), in: .capsule)
-        } else {
-            content
-                .background(.ultraThinMaterial, in: .capsule)
-                .overlay {
-                    Capsule()
-                        .stroke(.white.opacity(0.32), lineWidth: 0.75)
-                        .allowsHitTesting(false)
-                }
-        }
-    }
-
-    private func verticalSlider(player: PlayerStore) -> some View {
-        let level = CGFloat(min(max(player.karaokeVocalLevel, 0), 1))
-
-        return VStack(spacing: 0) {
-            Spacer(minLength: 8)
-            ZStack(alignment: .bottom) {
-                Capsule()
-                    .fill(.white.opacity(0.25))
-                    .frame(width: 7, height: trackHeight)
-
-                Capsule()
-                    .fill(.white)
-                    .frame(width: 7, height: max(7, trackHeight * level))
-            }
-            .frame(width: buttonSize, height: trackHeight)
-            .contentShape(.rect)
+    private func morphingControl(player: PlayerStore) -> some View {
+        capsuleSurface(player: player)
+            .frame(width: buttonSize, height: currentHeight, alignment: .bottom)
+            .contentShape(.capsule)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        guard isExpanded else { return }
                         cancelCollapseTimer()
-                        isDragging = true
-                        let normalized = 1 - min(max(value.location.y / trackHeight, 0), 1)
+                        if !isDragging && (abs(value.translation.height) >= 4 || abs(value.translation.width) >= 4) {
+                            isDragging = true
+                        }
+                        guard isDragging else { return }
+                        let normalized = 1 - min(max(value.location.y / expandedHeight, 0), 1)
+                        dragLevel = normalized
                         player.setKaraokeVocalLevel(Float(normalized))
                     }
-                    .onEnded { _ in
-                        isDragging = false
-                        if !isHovering { scheduleAutoCollapse() }
+                    .onEnded { value in
+                        if !isExpanded {
+                            handleCollapsedTap(player: player)
+                            return
+                        }
+                        if isDragging {
+                            let finalLevel = dragLevel ?? CGFloat(player.karaokeVocalLevel)
+                            isDragging = false
+                            dragLevel = nil
+                            if finalLevel >= 0.99 {
+                                exitFromMaxVocal(player: player)
+                            } else if !isHovering {
+                                scheduleAutoCollapse()
+                            }
+                        } else {
+                            if value.location.y >= expandedHeight - buttonSize {
+                                cancelCollapseTimer()
+                                withAnimation(animation) {
+                                    isExpanded = false
+                                }
+                                player.setKaraokeEnabled(false)
+                            } else {
+                                let normalized = 1 - min(max(value.location.y / expandedHeight, 0), 1)
+                                if normalized >= 0.99 {
+                                    exitFromMaxVocal(player: player)
+                                } else {
+                                    player.setKaraokeVocalLevel(Float(normalized))
+                                    if !isHovering { scheduleAutoCollapse() }
+                                }
+                            }
+                        }
                     }
             )
+            .help(L10n.string("ui.karaoke.title"))
             .accessibilityRepresentation {
-                Slider(
-                    value: Binding(
-                        get: { Double(player.karaokeVocalLevel) },
-                        set: { player.setKaraokeVocalLevel(Float($0)) }
-                    ),
-                    in: 0...1
-                )
-                .accessibilityLabel("ui.karaoke.vocal_level")
+                if isExpanded {
+                    Slider(
+                        value: Binding(
+                            get: { Double(player.karaokeVocalLevel) },
+                            set: { newValue in
+                                if newValue >= 0.99 {
+                                    exitFromMaxVocal(player: player)
+                                } else {
+                                    player.setKaraokeVocalLevel(Float(newValue))
+                                }
+                            }
+                        ),
+                        in: 0...1
+                    )
+                    .accessibilityLabel("ui.karaoke.vocal_level")
+                    .accessibilityValue(statusLabel(for: player))
+                } else {
+                    Button {
+                        handleCollapsedTap(player: player)
+                    } label: {
+                        Text("ui.karaoke.title")
+                    }
+                    .accessibilityLabel("ui.karaoke.title")
+                    .accessibilityValue(statusLabel(for: player))
+                }
             }
-            Spacer(minLength: 4)
-        }
     }
 
-    private func micButton(player: PlayerStore) -> some View {
-        Button {
-            handleMicTap(player: player)
-        } label: {
-            ZStack {
-                if player.isKaraokeEnabled && player.karaokeStatus.isPreparing {
-                    if let progress = player.karaokeStatus.preparationProgress {
-                        Image(systemName: "music.mic")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.82))
-                        Circle()
-                            .stroke(.black.opacity(0.18), lineWidth: 2)
-                            .padding(5)
-                        Circle()
-                            .trim(from: 0, to: CGFloat(min(max(progress, 0.04), 1)))
-                            .stroke(.black.opacity(0.82), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .padding(5)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.75)
-                    }
-                } else {
-                    Image(systemName: "music.mic")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(
-                            player.isKaraokeEnabled
-                                ? .black.opacity(0.82)
-                                : .white
-                        )
-                }
+    @ViewBuilder
+    private func capsuleSurface(player: PlayerStore) -> some View {
+        let activeLevel = dragLevel ?? CGFloat(min(max(player.karaokeVocalLevel, 0), 1))
+        let fillHeight = isExpanded
+            ? currentHeight * activeLevel
+            : (player.isKaraokeEnabled ? buttonSize : 0)
+
+        let layeredContent = ZStack(alignment: .bottom) {
+            Color.white.opacity(isExpanded ? 0.10 : 0.0)
+
+            KaraokeSingGlyph(size: iconSize)
+                .foregroundStyle(.white.opacity(player.isKaraokeEnabled && player.karaokeStatus.isPreparing ? 0.72 : 0.94))
+                .frame(width: buttonSize, height: buttonSize)
+
+            ZStack(alignment: .bottom) {
+                Color.white.opacity(0.95)
+                KaraokeSingGlyph(size: iconSize)
+                    .foregroundStyle(Color.black.opacity(0.68))
+                    .frame(width: buttonSize, height: buttonSize)
             }
-            .frame(width: buttonSize, height: buttonSize)
-            .background {
-                if player.isKaraokeEnabled {
-                    Circle()
-                        .fill(.white.opacity(0.9))
-                        .padding(3)
-                }
+            .mask(alignment: .bottom) {
+                Rectangle()
+                    .frame(height: max(0, fillHeight))
             }
-            .contentShape(.circle)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.plain)
-        .help(L10n.string("ui.karaoke.title"))
-        .accessibilityLabel("ui.karaoke.title")
-        .accessibilityValue(statusLabel(for: player))
+        .frame(width: buttonSize, height: currentHeight, alignment: .bottom)
+        .clipShape(.capsule)
+        .overlay {
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.45),
+                            .white.opacity(0.14),
+                            .white.opacity(0.22),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        }
+
+        if #available(macOS 26.0, *) {
+            layeredContent
+                .glassEffect(.clear.interactive(), in: .capsule)
+        } else {
+            layeredContent
+                .background(.ultraThinMaterial, in: .capsule)
+        }
     }
 
     private func statusLabel(for player: PlayerStore) -> String {
@@ -199,32 +203,25 @@ struct DesktopNowPlayingKaraokeControl: View {
     }
 
     private var animation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.84)
+        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)
     }
 
-    private func handleMicTap(player: PlayerStore) {
+    private func handleCollapsedTap(player: PlayerStore) {
         if !player.isKaraokeEnabled {
-            if player.karaokeVocalLevel >= 0.99 {
-                player.setKaraokeVocalLevel(KaraokeVocalConfiguration.defaultActiveVocalLevel)
-            } else {
-                player.setKaraokeEnabled(true)
-            }
-            withAnimation(animation) {
-                isExpanded = true
-            }
-            if !isHovering { scheduleAutoCollapse() }
-        } else if isExpanded {
-            cancelCollapseTimer()
-            withAnimation(animation) {
-                isExpanded = false
-            }
-            player.setKaraokeEnabled(false)
-        } else {
-            withAnimation(animation) {
-                isExpanded = true
-            }
-            if !isHovering { scheduleAutoCollapse() }
+            player.enableKaraoke()
         }
+        withAnimation(animation) {
+            isExpanded = true
+        }
+        if !isHovering { scheduleAutoCollapse() }
+    }
+
+    private func exitFromMaxVocal(player: PlayerStore) {
+        cancelCollapseTimer()
+        withAnimation(animation) {
+            isExpanded = false
+        }
+        player.exitKaraokeFromMaxVocal()
     }
 
     private func scheduleAutoCollapse() {
@@ -255,27 +252,10 @@ struct DesktopBottomBarKaraokeButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            ZStack {
-                if player.isKaraokeEnabled, let progress = player.karaokeStatus.preparationProgress {
-                    Image(systemName: "music.mic")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.red)
-                    Circle()
-                        .stroke(Color.red.opacity(0.22), lineWidth: 1.8)
-                        .frame(width: 24, height: 24)
-                    Circle()
-                        .trim(from: 0, to: CGFloat(min(max(progress, 0.04), 1)))
-                        .stroke(Color.red, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 24, height: 24)
-                } else {
-                    Image(systemName: "music.mic")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(player.isKaraokeEnabled ? Color.red : Color.primary)
-                }
-            }
-            .frame(width: DesktopBottomPlayerMetrics.trailingControlWidth, height: 36)
-            .contentShape(.circle)
+            KaraokeSingGlyph(size: 16)
+                .foregroundStyle(player.isKaraokeEnabled ? Color.red : Color.primary)
+                .frame(width: DesktopBottomPlayerMetrics.trailingControlWidth, height: 36)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .disabled(!player.isKaraokeAvailableForCurrentSong)
@@ -287,7 +267,13 @@ struct DesktopBottomBarKaraokeButton: View {
                     "ui.karaoke.title",
                     isOn: Binding(
                         get: { player.isKaraokeEnabled },
-                        set: { player.setKaraokeEnabled($0) }
+                        set: { enabled in
+                            if enabled {
+                                player.enableKaraoke()
+                            } else {
+                                player.setKaraokeEnabled(false)
+                            }
+                        }
                     )
                 )
                 .toggleStyle(.switch)
@@ -308,7 +294,12 @@ struct DesktopBottomBarKaraokeButton: View {
                             get: { Double(player.karaokeVocalLevel) },
                             set: { player.setKaraokeVocalLevel(Float($0)) }
                         ),
-                        in: 0...1
+                        in: 0...1,
+                        onEditingChanged: { editing in
+                            if !editing && player.karaokeVocalLevel >= 0.99 {
+                                player.exitKaraokeFromMaxVocal()
+                            }
+                        }
                     )
                 }
 

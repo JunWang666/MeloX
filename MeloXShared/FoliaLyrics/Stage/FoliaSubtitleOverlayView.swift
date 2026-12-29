@@ -14,14 +14,33 @@ struct FoliaSubtitleOverlayView: View {
     let reduceMotion: Bool
 
     var body: some View {
-        let primaryLine = runtime.activeLine ?? runtime.recentCompletedLine
-        let translation = showsTranslation ? primaryLine?.translation : nil
-        let romanization = showsTranslation ? primaryLine?.romanization : nil
+        let primaryLine = runtime.displayLine
+        let showsInterludeDots = runtime.isInterlude && primaryLine != nil
+        let translation = showsTranslation && !showsInterludeDots ? primaryLine?.translation : nil
+        let romanization = showsTranslation && !showsInterludeDots ? primaryLine?.romanization : nil
         let hasSecondary = (translation?.isEmpty == false) || (romanization?.isEmpty == false)
         let upcoming = showsUpcoming && !hasSecondary ? runtime.upcomingLines.prefix(2).map(\.text) : []
 
-        if hasSecondary || !upcoming.isEmpty {
-            VStack(spacing: 5) {
+        if showsInterludeDots || hasSecondary || !upcoming.isEmpty {
+            VStack(spacing: 6) {
+                if showsInterludeDots {
+                    HStack(spacing: 9) {
+                        ForEach(0..<3, id: \.self) { idx in
+                            let p = runtime.interludeProgress ?? 0.5
+                            let threshold = Double(idx) / 3.0
+                            let active = runtime.interludeProgress == nil
+                                ? 0.55
+                                : FoliaDeterministicRandom.clamped((p - threshold) * 3.0, to: 0...1)
+                            Circle()
+                                .fill(palette.accentColor.opacity(0.28 + active * 0.68))
+                                .frame(width: 7, height: 7)
+                                .scaleEffect(0.84 + active * 0.34)
+                                .shadow(color: palette.glowColor.opacity(active * 0.55), radius: 6)
+                        }
+                    }
+                    .padding(.bottom, upcoming.isEmpty ? 0 : 2)
+                }
+
                 if let romanization, !romanization.isEmpty, romanization != primaryLine?.text {
                     Text(verbatim: romanization)
                         .font(FoliaTypography.font(size: 13 * CGFloat(fontScale), weight: .regular, serif: prefersSerif))

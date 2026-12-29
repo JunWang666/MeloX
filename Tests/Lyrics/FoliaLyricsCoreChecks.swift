@@ -99,13 +99,16 @@ struct FoliaLyricsCoreChecks {
         // 3. Runtime state resolution across intro, active, interlude, and seek
         let introState = FoliaRuntimeState.resolve(document: doc, at: 1.0)
         precondition(introState.activeLine == nil && introState.interludeProgress != nil, "Intro gap should report interludeProgress")
+        precondition(introState.heldLine == nil && introState.displayLine == nil && introState.isInterlude, "Intro before line 0 should not hold a line")
         precondition(introState.upcomingLines.first?.text == "Hello, world!", "Interlude ellipsis should be skipped in upcoming preview")
 
         let activeState = FoliaRuntimeState.resolve(document: doc, at: 9.5)
         precondition(activeState.activeIndex == 1 && activeState.activeLine?.text == "Hello, world!")
+        precondition(activeState.displayLine?.text == "Hello, world!" && !activeState.isInterlude)
 
         let gapState = FoliaRuntimeState.resolve(document: doc, at: 18.0)
         precondition(gapState.activeLine == nil && gapState.interludeProgress != nil, "Long mid-song gap should detect interlude")
+        precondition(gapState.heldLine?.text == "星光洒满夜空" && gapState.displayLine?.text == "星光洒满夜空" && gapState.isInterlude, "Mid-song gap should hold last readable lyric")
 
         // 4. Plain CJK segmentation
         let segs = FoliaLyricDocument.segmentPlainText("微风吹过山岗，星光闪烁。")
@@ -127,6 +130,10 @@ struct FoliaLyricsCoreChecks {
         precondition(FoliaMode.luminous.usesSharedBackdrop == true)
         precondition(FoliaMode.monet.rendersOwnSubtitles == true)
         precondition(FoliaMode.nebbia.rendersDuringInterlude == true)
+        precondition(FoliaMode.fume.rendersDuringInterlude == true)
+        precondition(FoliaMode.pendolo.rendersDuringInterlude == true)
+        precondition(FoliaMode.luminous.rendersDuringInterlude == false)
+        precondition(FoliaMode.fume.rendersWithoutLyrics == false && FoliaMode.nebbia.rendersWithoutLyrics == true)
         precondition(FoliaNomandEffect.allCases.count == 4)
         precondition(FoliaNebbiaScene.allCases.count == 2)
         precondition(FoliaTuneScene.auto.resolved(seed: doc.seed) != .auto)

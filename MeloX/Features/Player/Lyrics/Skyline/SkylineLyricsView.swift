@@ -5,16 +5,41 @@ struct SkylineLyricsView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var accessibilityVoiceOverEnabled
     @Environment(AppSettings.self) private var settings
 
+    var songID: Int = 0
+    var songTitle: String = ""
+    var artistName: String = ""
     let artworkURL: URL?
     let lyrics: [LyricLine]
     let errorMessage: String?
     let highlightedLyricID: LyricLine.ID?
+    var autoMixTransition: FoliaTrackTransitionContext? = nil
     var onSelectFoliaMode: ((FoliaMode) -> Void)? = nil
     let onExit: () -> Void
 
     @State private var controlsAreVisible = true
     @State private var controlsGeneration = 0
     @State private var accentRGB = ArtworkAccentColorProvider.fallback
+    @State private var lastValidLyricIndex: Int?
+    @State private var previousSongID: Int?
+    @State private var handoffTransition: FoliaTrackTransitionContext?
+    @State private var handoffGeneration = 0
+    @State private var wasAutoMixActive = false
+
+    private var displayedTransition: FoliaTrackTransitionContext? {
+        autoMixTransition ?? handoffTransition
+    }
+
+    private var transitionPalette: FoliaThemePalette {
+        FoliaThemePalette(
+            background: accentRGB * 0.14,
+            primaryText: SIMD3(1, 1, 1),
+            secondaryText: SIMD3(0.84, 0.86, 0.90),
+            accent: accentRGB,
+            glow: accentRGB,
+            meshColors: Array(repeating: accentRGB, count: 6),
+            keywordPalette: Array(repeating: accentRGB, count: 3)
+        )
+    }
 
     var body: some View {
         Group {
@@ -41,7 +66,54 @@ struct SkylineLyricsView: View {
         }
         .keepsScreenAwake(settings.skylineLyrics.keepsScreenAwake)
         .onAppear {
+            previousSongID = songID
+            updateLastValidLyricIndex()
             scheduleControlsToHide()
+        }
+        .onChange(of: highlightedLyricID) {
+            updateLastValidLyricIndex()
+        }
+        .onChange(of: lyrics) {
+            updateLastValidLyricIndex()
+        }
+        .onChange(of: autoMixTransition != nil) { _, active in
+            if active {
+                wasAutoMixActive = true
+            }
+        }
+        .onChange(of: songID) { oldID, newID in
+            lastValidLyricIndex = nil
+            updateLastValidLyricIndex()
+            let priorID = previousSongID ?? oldID
+            previousSongID = newID
+            if priorID != 0, newID != 0, priorID != newID, (!songTitle.isEmpty || artworkURL != nil) {
+                let followedAutoMix = wasAutoMixActive || (autoMixTransition?.incomingSongID == newID)
+                wasAutoMixActive = false
+                withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.32)) {
+                    handoffTransition = FoliaTrackTransitionContext(
+                        incomingSongID: newID,
+                        incomingTitle: songTitle,
+                        incomingArtist: artistName,
+                        incomingArtworkURL: artworkURL,
+                        progress: nil,
+                        isAutoMix: followedAutoMix
+                    )
+                }
+                handoffGeneration &+= 1
+            }
+        }
+        .task(id: handoffGeneration) {
+            guard handoffTransition != nil else { return }
+            let holdDuration: TimeInterval = (handoffTransition?.isAutoMix == true) ? 0.8 : 1.4
+            do {
+                try await Task.sleep(for: .seconds(holdDuration))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.45)) {
+                handoffTransition = nil
+            }
         }
         .task(id: artworkURL) {
             let sampledColor = await ArtworkAccentColorProvider.shared.accentColor(
@@ -86,9 +158,32 @@ struct SkylineLyricsView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .contentShape(.rect)
                 .clipped()
+                .opacity(displayedTransition != nil ? 0.25 : 1.0)
+                .scaleEffect(displayedTransition != nil && !accessibilityReduceMotion ? 0.97 : 1.0)
+                .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.4), value: displayedTransition != nil)
                 .onTapGesture {
                     toggleControls()
                 }
+            }
+
+            if let transition = displayedTransition {
+                let upcomingLine = transition.isAutoMix ? nil : lyrics.first(where: { $0.text.contains { $0.isLetter || $0.isNumber } })?.text
+                FoliaTrackTransitionCard(
+                    context: transition,
+                    palette: transitionPalette,
+                    upcomingLineText: upcomingLine,
+                    reduceMotion: accessibilityReduceMotion
+                )
+                .id(transition.incomingSongID)
+                .transition(
+                    accessibilityReduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.94)),
+                            removal: .opacity.combined(with: .scale(scale: 1.04))
+                        )
+                )
+                .allowsHitTesting(false)
             }
 
             exitControl
@@ -190,13 +285,25 @@ struct SkylineLyricsView: View {
 
     @ViewBuilder
     private var unavailableContent: some View {
-        if let errorMessage {
+        if let errorMessage, lyrics.isEmpty {
             ContentUnavailableView(
                 "ui.lyrics.empty",
                 systemImage: "quote.bubble",
                 description: Text(errorMessage)
             )
             .foregroundStyle(.white)
+        } else if !songTitle.isEmpty || artworkURL != nil {
+            FoliaInterludeHeroView(
+                songTitle: songTitle,
+                artistName: artistName,
+                artworkURL: artworkURL,
+                palette: transitionPalette,
+                visualTime: 0,
+                progress: nil,
+                audio: .zero,
+                prefersSerif: false,
+                reduceMotion: accessibilityReduceMotion
+            )
         } else {
             ProgressView("ui.lyrics.loading")
                 .tint(.white)
@@ -205,55 +312,64 @@ struct SkylineLyricsView: View {
     }
 
     private var exitControl: some View {
-        VStack {
-            HStack(spacing: 10) {
-                Spacer()
+        GeometryReader { proxy in
+            let corners = proxy.containerCornerInsets
+            let topInset = max(12, corners.topTrailing.height + 6)
+            let trailingInset = max(12, corners.topTrailing.width + 6)
 
-                if let onSelectFoliaMode {
-                    Menu {
-                        FoliaFullScreenThemeMenuContent(
-                            isSkylineSelected: true,
-                            supportsSkyline: true,
-                            selectedFoliaMode: settings.foliaLyrics.mode,
-                            selectedBackgroundStyle: settings.foliaLyrics.backgroundStyle,
-                            onSelectSkyline: {
-                                scheduleControlsToHide()
-                            },
-                            onSelectFoliaMode: { mode in
-                                onSelectFoliaMode(mode)
-                            },
-                            onSelectBackground: { bg in
-                                settings.foliaLyrics.backgroundStyle = bg
-                            }
-                        )
-                    } label: {
-                        Image(systemName: "sparkles.rectangle.stack")
+            VStack {
+                HStack(spacing: 10) {
+                    Spacer()
+
+                    if let onSelectFoliaMode {
+                        Menu {
+                            FoliaFullScreenThemeMenuContent(
+                                isSkylineSelected: true,
+                                supportsSkyline: true,
+                                selectedFoliaMode: settings.foliaLyrics.mode,
+                                selectedBackgroundStyle: settings.foliaLyrics.backgroundStyle,
+                                onSelectSkyline: {
+                                    scheduleControlsToHide()
+                                },
+                                onSelectFoliaMode: { mode in
+                                    onSelectFoliaMode(mode)
+                                },
+                                onSelectBackground: { bg in
+                                    settings.foliaLyrics.backgroundStyle = bg
+                                }
+                            )
+                        } label: {
+                            Image(systemName: "sparkles.rectangle.stack")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: .circle)
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .tint(.white)
+                        .menuOrder(.fixed)
+                        .accessibilityLabel("ui.fullscreen_lyrics.switch_theme")
+                    }
+
+                    Button(action: onExit) {
+                        Image(systemName: "arrow.down.right.and.arrow.up.left")
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: .circle)
                             .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
-                    .tint(.white)
-                    .menuOrder(.fixed)
-                    .accessibilityLabel("ui.fullscreen_lyrics.switch_theme")
+                    .accessibilityLabel("ui.lyrics.return_standard")
                 }
 
-                Button(action: onExit) {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: .circle)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("ui.lyrics.return_standard")
+                Spacer()
             }
-
-            Spacer()
+            .padding(.top, topInset)
+            .padding(.trailing, trailingInset)
+            .padding(.leading, 12)
+            .padding(.bottom, 12)
         }
-        .safeAreaPadding(12)
         .opacity(controlsAreVisible ? 1 : 0)
         .allowsHitTesting(controlsAreVisible)
         .accessibilityHidden(!controlsAreVisible)
@@ -265,7 +381,17 @@ struct SkylineLyricsView: View {
            let index = lyrics.firstIndex(where: { $0.id == highlightedLyricID }) {
             return index
         }
+        if let lastValidLyricIndex, lyrics.indices.contains(lastValidLyricIndex) {
+            return lastValidLyricIndex
+        }
         return lyrics.indices.first
+    }
+
+    private func updateLastValidLyricIndex() {
+        if let highlightedLyricID,
+           let index = lyrics.firstIndex(where: { $0.id == highlightedLyricID }) {
+            lastValidLyricIndex = index
+        }
     }
 
     private func ambientTransitionDuration(at activeIndex: Int) -> TimeInterval {

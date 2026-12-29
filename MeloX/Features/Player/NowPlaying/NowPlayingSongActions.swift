@@ -9,14 +9,20 @@ struct NowPlayingSongActions: View {
 
     let song: Song
     var showsFavoriteButton = true
+    var buttonDiameter: CGFloat = 40
+    var usesGlassSurface = false
+    var wrapsInGlassContainer = true
 
     @State private var presentedSheet: NowPlayingSongSheet?
     var body: some View {
-        HStack(spacing: 10) {
-            if showsFavoriteButton, song.id > 0, !song.isPodcastProgram {
-                favoriteButton
+        Group {
+            if usesGlassSurface && wrapsInGlassContainer {
+                GlassEffectContainer(spacing: 8) {
+                    actionsRow
+                }
+            } else {
+                actionsRow
             }
-            songMenu
         }
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
@@ -43,6 +49,21 @@ struct NowPlayingSongActions: View {
             }
         }
     }
+    private var actionsRow: some View {
+        HStack(spacing: usesGlassSurface ? 8 : 10) {
+            if showsFavoriteButton, song.id > 0, !song.isPodcastProgram {
+                favoriteButton
+            }
+            songMenu
+        }
+    }
+
+    private var iconFont: Font {
+        usesGlassSurface
+            ? .system(size: buttonDiameter >= 38 ? 17 : 15, weight: .semibold)
+            : .title3.weight(.medium)
+    }
+
     private var favoriteButton: some View {
         Button {
             library.toggle(song: song)
@@ -52,12 +73,18 @@ struct NowPlayingSongActions: View {
                     ? "star.fill"
                     : "star"
             )
-            .font(.title3.weight(.medium))
-            .frame(width: 40, height: 40)
-            .background(.white.opacity(0.13), in: .circle)
+            .font(iconFont)
+            .foregroundStyle(.white)
+            .frame(width: buttonDiameter, height: buttonDiameter)
+            .background {
+                if !usesGlassSurface {
+                    Circle().fill(.white.opacity(0.13))
+                }
+            }
             .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .modifier(SongActionGlassModifier(isEnabled: usesGlassSurface))
         .accessibilityLabel(
             library.contains(song: song)
                 ? L10n.string("ui.common.unfavorite")
@@ -227,12 +254,21 @@ struct NowPlayingSongActions: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.title3.weight(.semibold))
+                .font(
+                    usesGlassSurface
+                        ? .system(size: buttonDiameter >= 38 ? 17 : 15, weight: .semibold)
+                        : .title3.weight(.semibold)
+                )
                 .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(.white.opacity(0.15), in: .circle)
+                .frame(width: buttonDiameter, height: buttonDiameter)
+                .background {
+                    if !usesGlassSurface {
+                        Circle().fill(.white.opacity(0.15))
+                    }
+                }
                 .contentShape(.circle)
         }
+        .modifier(SongActionGlassModifier(isEnabled: usesGlassSurface))
         .tint(.white)
         .menuOrder(.fixed)
         .accessibilityLabel("ui.common.more")
@@ -281,6 +317,19 @@ private enum NowPlayingSongSheet: Identifiable {
             "sleep-timer"
         case .beatNetDebug:
             "beatnet-debug"
+        }
+    }
+}
+
+private struct SongActionGlassModifier: ViewModifier {
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.glassEffect(.clear.interactive(), in: .circle)
+        } else {
+            content
         }
     }
 }

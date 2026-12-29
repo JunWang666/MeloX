@@ -13,7 +13,7 @@ struct FoliaMetaphorVisualizer: View {
         Canvas { context, size in
             guard size.width > 10, size.height > 10 else { return }
 
-            let activeLine = input.runtime.activeLine ?? input.runtime.recentCompletedLine
+            let activeLine = input.runtime.displayLine
             let isNegativeShot = (activeLine?.isChorus == true) && Int(activeLine?.index ?? 0).isMultiple(of: 2)
             let isLightPaper = input.metaphorInvertColors != isNegativeShot
 

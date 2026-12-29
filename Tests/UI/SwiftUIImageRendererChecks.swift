@@ -1,0 +1,514 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Lightweight stubs for standalone pure-Swift ImageRenderer checks
+
+enum L10n {
+    static func string(_ key: String) -> String {
+        switch key {
+        case "ui.karaoke.preparing": return "正在分离人声…"
+        case "ui.karaoke.title": return "K 歌模式"
+        case "ui.karaoke.vocal_level": return "人声强度"
+        case "ui.common.cancel": return "取消"
+        case "ui.player.mixing": return "混音中"
+        case "ui.player.up_next": return "接下来播放"
+        default: return key
+        }
+    }
+
+    static func percent(_ value: Double) -> String {
+        "\(Int((min(max(value, 0), 1) * 100).rounded()))%"
+    }
+}
+
+struct LocalMusicFolderAccess: Equatable, Sendable {}
+
+struct ArtworkDetailPalette: Equatable, Sendable {
+    let backgroundRGB: SIMD3<Double>
+    let accentRGB: SIMD3<Double>
+    let prefersDarkAppearance: Bool
+}
+
+struct ArtworkFlowingLightPalette: Equatable, Sendable {
+    let displayColorsRGB: [SIMD3<Double>]
+}
+
+struct ArtworkDetailAssets: @unchecked Sendable {
+    let palette: ArtworkDetailPalette
+    let flowingLightPalette: ArtworkFlowingLightPalette
+    let blurredBackdropImage: CGImage?
+}
+
+struct LyricSyllable: Identifiable, Hashable, Sendable {
+    let text: String
+    let startTime: TimeInterval
+    let endTime: TimeInterval
+    var id: String { "\(startTime)-\(endTime)-\(text)" }
+}
+
+struct LyricLine: Identifiable, Hashable, Sendable {
+    let time: TimeInterval
+    let duration: TimeInterval?
+    let text: String
+    let syllables: [LyricSyllable]
+    let romanization: String?
+    let translation: String?
+    var id: String { "\(time)-\(text)" }
+    var isSyllableSynced: Bool { !syllables.isEmpty }
+    var hasTranslation: Bool { !(translation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
+    var hasRomanization: Bool { !(romanization?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }
+    init(
+        time: TimeInterval,
+        duration: TimeInterval? = nil,
+        text: String,
+        syllables: [LyricSyllable] = [],
+        romanization: String? = nil,
+        translation: String? = nil
+    ) {
+        self.time = time
+        self.duration = duration
+        self.text = text
+        self.syllables = syllables
+        self.romanization = romanization
+        self.translation = translation
+    }
+}
+
+/// Offline gradient cover stub so ImageRenderer runs instantaneously with zero network I/O.
+struct FoliaCrispArtworkView: View {
+    let artworkURL: URL?
+    let accentColor: Color
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    accentColor.opacity(0.92),
+                    Color(red: 0.24, green: 0.16, blue: 0.42),
+                    Color(red: 0.08, green: 0.10, blue: 0.20),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(.white.opacity(0.18))
+                .frame(width: 66, height: 66)
+                .offset(x: -24, y: -22)
+            Image(systemName: "music.note")
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.88))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+// MARK: - Karaoke state specimen view
+
+private struct KaraokeCapsuleSpecimen: View {
+    let label: String
+    let isEnabled: Bool
+    let isExpanded: Bool
+    let level: CGFloat
+    let size: CGFloat = 44
+    let expandedHeight: CGFloat = 148
+
+    var body: some View {
+        let currentHeight = isExpanded ? expandedHeight : size
+        let fillHeight = isExpanded ? currentHeight * level : (isEnabled ? size : 0)
+
+        VStack(spacing: 10) {
+            ZStack(alignment: .bottom) {
+                Color.white.opacity(isExpanded ? 0.10 : 0.04)
+
+                KaraokeSingGlyph(size: 19)
+                    .foregroundStyle(.white.opacity(0.94))
+                    .frame(width: size, height: size)
+
+                ZStack(alignment: .bottom) {
+                    Color.white.opacity(0.95)
+                    KaraokeSingGlyph(size: 19)
+                        .foregroundStyle(Color.black.opacity(0.68))
+                        .frame(width: size, height: size)
+                }
+                .mask(alignment: .bottom) {
+                    Rectangle().frame(height: max(0, fillHeight))
+                }
+            }
+            .frame(width: size, height: currentHeight, alignment: .bottom)
+            .clipShape(.capsule)
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.45), .white.opacity(0.14), .white.opacity(0.22)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+            }
+            .frame(height: expandedHeight, alignment: .bottom)
+
+            Text(label)
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(.white.opacity(0.78))
+        }
+    }
+}
+
+private struct KaraokeStatesBoard: View {
+    var body: some View {
+        VStack(spacing: 34) {
+            Text("Apple Music Sing 形态与顶部进度 Toast")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.white)
+
+            HStack(alignment: .bottom, spacing: 26) {
+                KaraokeCapsuleSpecimen(label: "关闭", isEnabled: false, isExpanded: false, level: 0)
+                KaraokeCapsuleSpecimen(label: "已开启", isEnabled: true, isExpanded: false, level: 0.15)
+                KaraokeCapsuleSpecimen(label: "15%", isEnabled: true, isExpanded: true, level: 0.15)
+                KaraokeCapsuleSpecimen(label: "35%", isEnabled: true, isExpanded: true, level: 0.35)
+                KaraokeCapsuleSpecimen(label: "75%", isEnabled: true, isExpanded: true, level: 0.75)
+                KaraokeCapsuleSpecimen(label: "100%→退出", isEnabled: true, isExpanded: true, level: 1.0)
+            }
+
+            VStack(spacing: 12) {
+                KaraokePreparationToastView(status: .preparing(progress: 0.0))
+                KaraokePreparationToastView(status: .preparing(progress: 0.42), onCancel: {})
+                KaraokePreparationToastView(status: .preparing(progress: 0.88))
+                KaraokePreparationToastView(status: .preparing(progress: nil))
+            }
+        }
+        .padding(36)
+        .frame(width: 720, height: 500)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.30, green: 0.22, blue: 0.18), Color(red: 0.14, green: 0.10, blue: 0.09)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+    }
+}
+
+// MARK: - Runner & Pixel Checks
+
+private struct RenderedEntry {
+    let filename: String
+    let group: String
+    let title: String
+    let width: Int
+    let height: Int
+    let variance: Double
+}
+
+@MainActor
+private func render<V: View>(
+    _ view: V,
+    size: CGSize,
+    scale: CGFloat = 2.0,
+    filename: String,
+    group: String,
+    title: String,
+    outDir: URL,
+    minVariance: Double = 8.0
+) -> RenderedEntry {
+    let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+    renderer.scale = scale
+    guard let cgImage = renderer.cgImage else {
+        fatalError("ImageRenderer returned nil cgImage for \(filename)")
+    }
+    let variance = luminanceVariance(of: cgImage)
+    precondition(
+        variance >= minVariance,
+        "Blank or flat image detected for \(filename): variance=\(variance) < \(minVariance)"
+    )
+
+    let url = outDir.appendingPathComponent(filename)
+    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        fatalError("Failed to create PNG destination for \(url.path)")
+    }
+    CGImageDestinationAddImage(dest, cgImage, nil)
+    precondition(CGImageDestinationFinalize(dest), "Failed to finalize PNG \(url.path)")
+
+    print(String(format: "  OK %-36s %dx%d  var=%.1f", (filename as NSString).utf8String!, cgImage.width, cgImage.height, variance))
+    return RenderedEntry(
+        filename: filename,
+        group: group,
+        title: title,
+        width: cgImage.width,
+        height: cgImage.height,
+        variance: variance
+    )
+}
+
+private func luminanceVariance(of image: CGImage) -> Double {
+    let sampleW = 64
+    let sampleH = 64
+    var pixels = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: &pixels,
+        width: sampleW,
+        height: sampleH,
+        bitsPerComponent: 8,
+        bytesPerRow: sampleW * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        return 0
+    }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+    var sum = 0.0
+    var sumSq = 0.0
+    let count = Double(sampleW * sampleH)
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+        let r = Double(pixels[i])
+        let g = Double(pixels[i + 1])
+        let b = Double(pixels[i + 2])
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        sum += lum
+        sumSq += lum * lum
+    }
+    let mean = sum / count
+    return max(0, (sumSq / count) - mean * mean)
+}
+
+private func writeGallery(entries: [RenderedEntry], outDir: URL) {
+    var groups: [(String, [RenderedEntry])] = []
+    for entry in entries {
+        if let idx = groups.firstIndex(where: { $0.0 == entry.group }) {
+            groups[idx].1.append(entry)
+        } else {
+            groups.append((entry.group, [entry]))
+        }
+    }
+
+    var bodyHTML = ""
+    for (groupName, items) in groups {
+        bodyHTML += "<section><h2>\(groupName)</h2><div class='grid'>"
+        for item in items {
+            bodyHTML += """
+            <figure>
+              <img src="\(item.filename)" loading="lazy" alt="\(item.title)">
+              <figcaption><strong>\(item.title)</strong><span>\(item.width)×\(item.height) · var \(String(format: "%.1f", item.variance))</span></figcaption>
+            </figure>
+            """
+        }
+        bodyHTML += "</div></section>"
+    }
+
+    let html = """
+    <!doctype html>
+    <html lang="zh-CN">
+    <head>
+      <meta charset="utf-8">
+      <title>MeloX SwiftUI ImageRenderer Checks</title>
+      <style>
+        body { margin: 0; padding: 28px; background: #0e1017; color: #f3f5fa; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+        h1 { font-size: 22px; margin: 0 0 6px; }
+        p.meta { color: #9aa3b2; margin: 0 0 28px; font-size: 13px; }
+        h2 { font-size: 16px; margin: 28px 0 12px; color: #d5dbe6; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 18px; }
+        figure { margin: 0; background: #181b25; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; overflow: hidden; }
+        img { width: 100%; height: auto; display: block; background: #000; }
+        figcaption { padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+        figcaption span { color: #9aa3b2; font-variant-numeric: tabular-nums; }
+      </style>
+    </head>
+    <body>
+      <h1>MeloX · SwiftUI ImageRenderer 快照（免模拟器）</h1>
+      <p class="meta">共 \(entries.count) 张图片，全部通过像素方差非空白断言。</p>
+      \(bodyHTML)
+    </body>
+    </html>
+    """
+    let htmlURL = outDir.appendingPathComponent("index.html")
+    try? html.write(to: htmlURL, atomically: true, encoding: .utf8)
+}
+
+@main
+struct SwiftUIImageRendererChecks {
+    @MainActor
+    static func main() {
+        _ = NSApplication.shared
+        let outPath = CommandLine.arguments.dropFirst().first ?? "build/ui-snapshots/image-renderer"
+        let outDir = URL(fileURLWithPath: outPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let palette = FoliaThemePalette(
+            background: SIMD3(0.09, 0.08, 0.16),
+            primaryText: SIMD3(0.97, 0.97, 1.0),
+            secondaryText: SIMD3(0.80, 0.82, 0.90),
+            accent: SIMD3(0.56, 0.72, 1.0),
+            glow: SIMD3(0.45, 0.65, 1.0),
+            meshColors: Array(repeating: SIMD3(0.32, 0.44, 0.82), count: 6),
+            keywordPalette: [SIMD3(0.58, 0.78, 1.0), SIMD3(0.98, 0.62, 0.78), SIMD3(0.62, 0.94, 0.82)]
+        )
+        let dummyCover = URL(string: "https://example.invalid/cover.jpg")!
+
+        var entries: [RenderedEntry] = []
+        print("Running SwiftUIImageRendererChecks -> \(outDir.path)")
+
+        // 1. Karaoke states & toast
+        entries.append(
+            render(
+                KaraokeStatesBoard(),
+                size: CGSize(width: 720, height: 500),
+                filename: "karaoke-capsule-states.png",
+                group: "K 歌模式组件",
+                title: "球转胶囊各比例 + 顶部进度 Toast",
+                outDir: outDir
+            )
+        )
+
+        // 2. Folia Interlude Hero across 3 form factors
+        for (id, label, sz) in [
+            ("folia-hero-iphone.png", "iPhone 393×852", CGSize(width: 393, height: 852)),
+            ("folia-hero-duo.png", "iPhone Duo 466×678", CGSize(width: 466, height: 678)),
+            ("folia-hero-ipad.png", "iPad 1194×834", CGSize(width: 1194, height: 834)),
+        ] {
+            let hero = ZStack {
+                palette.backgroundColor
+                FoliaInterludeHeroView(
+                    songTitle: "Song of Wings -As One-",
+                    artistName: "PROJECT ACES",
+                    artworkURL: dummyCover,
+                    upcomingLineText: "Let the quiet melody carry us through",
+                    palette: palette,
+                    visualTime: 2.0,
+                    progress: 0.48,
+                    audio: .zero,
+                    prefersSerif: false,
+                    reduceMotion: true
+                )
+            }
+            entries.append(render(hero, size: sz, scale: 1.5, filename: id, group: "Folia 间奏 Hero", title: label, outDir: outDir))
+        }
+
+        // 3. Folia Track Transition Cards
+        let autoMixCard = ZStack {
+            palette.backgroundColor
+            FoliaTrackTransitionCard(
+                context: FoliaTrackTransitionContext(
+                    incomingSongID: 2,
+                    incomingTitle: "星光漫游（Remix）",
+                    incomingArtist: "MeloX Ensemble",
+                    incomingArtworkURL: dummyCover,
+                    progress: 0.55,
+                    isAutoMix: true
+                ),
+                palette: palette,
+                upcomingLineText: nil,
+                prefersSerif: false,
+                reduceMotion: true
+            )
+        }
+        entries.append(render(autoMixCard, size: CGSize(width: 600, height: 480), filename: "folia-transition-automix.png", group: "Folia 过渡卡片", title: "自动混音过渡 (55%)", outDir: outDir))
+
+        let upNextCard = ZStack {
+            palette.backgroundColor
+            FoliaTrackTransitionCard(
+                context: FoliaTrackTransitionContext(
+                    incomingSongID: 3,
+                    incomingTitle: "午后漫游",
+                    incomingArtist: "MeloX",
+                    incomingArtworkURL: dummyCover,
+                    progress: nil,
+                    isAutoMix: false
+                ),
+                palette: palette,
+                upcomingLineText: "Walking softly into the golden afternoon",
+                prefersSerif: false,
+                reduceMotion: true
+            )
+        }
+        entries.append(render(upNextCard, size: CGSize(width: 600, height: 480), filename: "folia-transition-upnext.png", group: "Folia 过渡卡片", title: "普通切歌衔接", outDir: outDir))
+
+        // 4. Folia Subtitle Overlay (interlude & bilingual)
+        let lines = [
+            LyricLine(time: 0, duration: 3, text: "Hold this fleeting harmony close tonight", translation: "留住此刻转瞬即逝的和声"),
+            LyricLine(time: 12, duration: 3, text: "Between every breath and gentle pause", translation: "在每一次呼吸与轻柔停顿之间"),
+        ]
+        let doc = FoliaLyricDocument(songID: 42, songTitle: "Starlight", artistName: "MeloX", lines: lines, duration: 24)
+        let interludeRuntime = FoliaRuntimeState.resolve(document: doc, at: 7.5)
+        precondition(interludeRuntime.isInterlude && interludeRuntime.heldLine != nil, "Expected mid-song interlude with heldLine")
+
+        let activeRuntime = FoliaRuntimeState.resolve(document: doc, at: 1.5)
+        entries.append(render(
+            ZStack {
+                palette.backgroundColor
+                FoliaSubtitleOverlayView(runtime: interludeRuntime, palette: palette, showsTranslation: true, showsUpcoming: true, showsGlowBackdrop: true, prefersSerif: false, fontScale: 1.0, reduceMotion: true)
+            },
+            size: CGSize(width: 560, height: 140),
+            filename: "folia-subtitle-interlude.png",
+            group: "Folia 字幕层",
+            title: "间奏进度点 + 下句预览",
+            outDir: outDir
+        ))
+        entries.append(render(
+            ZStack {
+                palette.backgroundColor
+                FoliaSubtitleOverlayView(runtime: activeRuntime, palette: palette, showsTranslation: true, showsUpcoming: true, showsGlowBackdrop: true, prefersSerif: false, fontScale: 1.0, reduceMotion: true)
+            },
+            size: CGSize(width: 560, height: 140),
+            filename: "folia-subtitle-bilingual.png",
+            group: "Folia 字幕层",
+            title: "双语歌词",
+            outDir: outDir
+        ))
+
+        // 5. Interlude non-blank regression across all 6 single-line visualizers
+        let input = FoliaVisualizerInput(
+            document: doc,
+            runtime: interludeRuntime,
+            playbackTime: 7.5,
+            visualTime: 7.5,
+            palette: palette,
+            audio: .zero,
+            intensity: .normal,
+            fontScale: 1.0,
+            glowIntensity: 0.8,
+            prefersSerif: false,
+            luminousEnableWordRotation: true,
+            partitaShowsGuideLines: true,
+            pendoloShowsClockworkDecor: true,
+            pendoloShowsCoverInDial: true,
+            claddaghEllipseTiltDegrees: 12,
+            dioramaShowsWaterReflection: true,
+            dioramaShowsParticleField: true,
+            artworkURL: nil,
+            monetMirrorsLayout: false,
+            monetUsesSquarePortrait: false,
+            monetUsesLineSpectrum: false,
+            cappellaShowsEmoMessages: true,
+            sonnetShowsOuterFrame: true,
+            temperaHighContrastBlocks: true,
+            nebbiaScene: .rainyCity,
+            metaphorInvertColors: false,
+            hanabiShowsCollage: false,
+            tuneScene: .auto,
+            machiScene: .auto,
+            coverImage: nil,
+            isPlaying: true,
+            reduceMotion: true,
+            onSeek: { _ in }
+        )
+
+        let visualizerSize = CGSize(width: 540, height: 340)
+        entries.append(render(ZStack { palette.backgroundColor; FoliaLuminousVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-luminous.png", group: "间奏防空白回归（6 种单句模式）", title: "Luminous（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+        entries.append(render(ZStack { palette.backgroundColor; FoliaMindscapeVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-mindscape.png", group: "间奏防空白回归（6 种单句模式）", title: "Mindscape（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+        entries.append(render(ZStack { palette.backgroundColor; FoliaTiltVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-tilt.png", group: "间奏防空白回归（6 种单句模式）", title: "Tilt（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+        entries.append(render(ZStack { palette.backgroundColor; FoliaPartitaVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-partita.png", group: "间奏防空白回归（6 种单句模式）", title: "Partita（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+        entries.append(render(ZStack { palette.backgroundColor; FoliaSonnetVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-sonnet.png", group: "间奏防空白回归（6 种单句模式）", title: "Sonnet（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+        entries.append(render(ZStack { palette.backgroundColor; FoliaTemperaVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-tempera.png", group: "间奏防空白回归（6 种单句模式）", title: "Tempera（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+
+        writeGallery(entries: entries, outDir: outDir)
+        print("SwiftUIImageRendererChecks PASSED (\(entries.count) images) -> \(outDir.appendingPathComponent("index.html").path)")
+    }
+}
