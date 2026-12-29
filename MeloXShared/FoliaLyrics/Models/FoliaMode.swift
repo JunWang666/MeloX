@@ -239,6 +239,10 @@ nonisolated enum FoliaMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var supportsContinuousTrackStream: Bool {
+        self == .fume
+    }
+
     func next() -> FoliaMode {
         let all = Self.allCases
         guard let index = all.firstIndex(of: self) else { return .luminous }

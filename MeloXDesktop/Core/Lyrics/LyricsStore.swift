@@ -10,6 +10,7 @@ final class LyricsStore {
     private(set) var source: LyricSource?
     private(set) var isLoading = false
     private(set) var errorMessage: String?
+    private(set) var preloadedRevision = 0
 
     private struct PreloadedLyrics {
         let cacheTag: String
@@ -180,6 +181,12 @@ final class LyricsStore {
             let evicted = preloadOrder.removeFirst()
             preloaded.removeValue(forKey: evicted)
         }
+        preloadedRevision &+= 1
+    }
+
+    func preloadedLyrics(for songID: Int) -> [LyricLine]? {
+        _ = preloadedRevision
+        return preloaded[songID]?.resolved.lines
     }
 
     func fetch(for song: Song) async throws -> [LyricLine] {

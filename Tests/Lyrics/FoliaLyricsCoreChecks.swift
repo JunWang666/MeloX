@@ -134,6 +134,8 @@ struct FoliaLyricsCoreChecks {
         precondition(FoliaMode.pendolo.rendersDuringInterlude == true)
         precondition(FoliaMode.luminous.rendersDuringInterlude == false)
         precondition(FoliaMode.fume.rendersWithoutLyrics == false && FoliaMode.nebbia.rendersWithoutLyrics == true)
+        precondition(FoliaMode.fume.supportsContinuousTrackStream == true && FoliaMode.luminous.supportsContinuousTrackStream == false)
+        precondition(FoliaMode.allCases.filter(\.supportsContinuousTrackStream) == [.fume])
         precondition(FoliaNomandEffect.allCases.count == 4)
         precondition(FoliaNebbiaScene.allCases.count == 2)
         precondition(FoliaTuneScene.auto.resolved(seed: doc.seed) != .auto)

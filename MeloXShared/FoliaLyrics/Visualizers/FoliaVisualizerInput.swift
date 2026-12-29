@@ -1,6 +1,41 @@
 import CoreGraphics
 import SwiftUI
 
+struct FoliaUpcomingTrack: Equatable, Sendable {
+    let songID: Int
+    let title: String
+    let artist: String
+    let artworkURL: URL?
+    let duration: TimeInterval
+    let lines: [LyricLine]
+    let lyricsAdvanceTime: TimeInterval
+    let autoMixProgress: Double?
+    let autoMixIncomingStartTime: TimeInterval?
+    let autoMixDuration: TimeInterval?
+}
+
+struct FoliaUpcomingChapter {
+    let document: FoliaLyricDocument
+    let artworkURL: URL?
+    let crispCoverImage: CGImage?
+    let palette: FoliaThemePalette?
+    let lyricsAdvanceTime: TimeInterval
+    let autoMixProgress: Double?
+    let autoMixIncomingStartTime: TimeInterval?
+    let autoMixDuration: TimeInterval?
+
+    var estimatedIncomingPlaybackTime: TimeInterval? {
+        guard let progress = autoMixProgress,
+              let duration = autoMixDuration,
+              duration > 0 else {
+            return nil
+        }
+        let clamped = FoliaDeterministicRandom.clamped(progress, to: 0...1)
+        let start = max(autoMixIncomingStartTime ?? 0, 0)
+        return max(0, start + clamped * duration + lyricsAdvanceTime)
+    }
+}
+
 struct FoliaVisualizerInput {
     let document: FoliaLyricDocument
     let runtime: FoliaRuntimeState
@@ -35,6 +70,9 @@ struct FoliaVisualizerInput {
     let isPlaying: Bool
     let reduceMotion: Bool
     let onSeek: (TimeInterval) -> Void
+    var crispCoverImage: CGImage? = nil
+    var upcomingChapter: FoliaUpcomingChapter? = nil
+    var unavailableMessage: String? = nil
 }
 
 enum FoliaTextMetrics {

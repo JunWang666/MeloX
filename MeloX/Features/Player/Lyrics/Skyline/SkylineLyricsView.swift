@@ -12,7 +12,6 @@ struct SkylineLyricsView: View {
     let lyrics: [LyricLine]
     let errorMessage: String?
     let highlightedLyricID: LyricLine.ID?
-    var autoMixTransition: FoliaTrackTransitionContext? = nil
     var onSelectFoliaMode: ((FoliaMode) -> Void)? = nil
     let onExit: () -> Void
 
@@ -20,14 +19,6 @@ struct SkylineLyricsView: View {
     @State private var controlsGeneration = 0
     @State private var accentRGB = ArtworkAccentColorProvider.fallback
     @State private var lastValidLyricIndex: Int?
-    @State private var previousSongID: Int?
-    @State private var handoffTransition: FoliaTrackTransitionContext?
-    @State private var handoffGeneration = 0
-    @State private var wasAutoMixActive = false
-
-    private var displayedTransition: FoliaTrackTransitionContext? {
-        autoMixTransition ?? handoffTransition
-    }
 
     private var transitionPalette: FoliaThemePalette {
         FoliaThemePalette(
@@ -66,7 +57,6 @@ struct SkylineLyricsView: View {
         }
         .keepsScreenAwake(settings.skylineLyrics.keepsScreenAwake)
         .onAppear {
-            previousSongID = songID
             updateLastValidLyricIndex()
             scheduleControlsToHide()
         }
@@ -76,44 +66,9 @@ struct SkylineLyricsView: View {
         .onChange(of: lyrics) {
             updateLastValidLyricIndex()
         }
-        .onChange(of: autoMixTransition != nil) { _, active in
-            if active {
-                wasAutoMixActive = true
-            }
-        }
-        .onChange(of: songID) { oldID, newID in
+        .onChange(of: songID) {
             lastValidLyricIndex = nil
             updateLastValidLyricIndex()
-            let priorID = previousSongID ?? oldID
-            previousSongID = newID
-            if priorID != 0, newID != 0, priorID != newID, (!songTitle.isEmpty || artworkURL != nil) {
-                let followedAutoMix = wasAutoMixActive || (autoMixTransition?.incomingSongID == newID)
-                wasAutoMixActive = false
-                withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.32)) {
-                    handoffTransition = FoliaTrackTransitionContext(
-                        incomingSongID: newID,
-                        incomingTitle: songTitle,
-                        incomingArtist: artistName,
-                        incomingArtworkURL: artworkURL,
-                        progress: nil,
-                        isAutoMix: followedAutoMix
-                    )
-                }
-                handoffGeneration &+= 1
-            }
-        }
-        .task(id: handoffGeneration) {
-            guard handoffTransition != nil else { return }
-            let holdDuration: TimeInterval = (handoffTransition?.isAutoMix == true) ? 0.8 : 1.4
-            do {
-                try await Task.sleep(for: .seconds(holdDuration))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.45)) {
-                handoffTransition = nil
-            }
         }
         .task(id: artworkURL) {
             let sampledColor = await ArtworkAccentColorProvider.shared.accentColor(
@@ -158,32 +113,9 @@ struct SkylineLyricsView: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .contentShape(.rect)
                 .clipped()
-                .opacity(displayedTransition != nil ? 0.25 : 1.0)
-                .scaleEffect(displayedTransition != nil && !accessibilityReduceMotion ? 0.97 : 1.0)
-                .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.4), value: displayedTransition != nil)
                 .onTapGesture {
                     toggleControls()
                 }
-            }
-
-            if let transition = displayedTransition {
-                let upcomingLine = transition.isAutoMix ? nil : lyrics.first(where: { $0.text.contains { $0.isLetter || $0.isNumber } })?.text
-                FoliaTrackTransitionCard(
-                    context: transition,
-                    palette: transitionPalette,
-                    upcomingLineText: upcomingLine,
-                    reduceMotion: accessibilityReduceMotion
-                )
-                .id(transition.incomingSongID)
-                .transition(
-                    accessibilityReduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .scale(scale: 0.94)),
-                            removal: .opacity.combined(with: .scale(scale: 1.04))
-                        )
-                )
-                .allowsHitTesting(false)
             }
 
             exitControl

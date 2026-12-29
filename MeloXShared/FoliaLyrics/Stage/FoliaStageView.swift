@@ -1,5 +1,62 @@
 import CoreGraphics
+import ImageIO
 import SwiftUI
+
+private nonisolated final class FoliaCrispCoverCache: @unchecked Sendable {
+    static let shared = FoliaCrispCoverCache()
+    private let storage = NSCache<NSURL, CGImage>()
+
+    private init() {
+        storage.countLimit = 12
+    }
+
+    func image(for url: URL) -> CGImage? {
+        storage.object(forKey: url as NSURL)
+    }
+
+    func insert(_ image: CGImage, for url: URL) {
+        storage.setObject(image, forKey: url as NSURL)
+    }
+}
+
+private enum FoliaCrispCoverLoader {
+    nonisolated static func cached(for url: URL?) -> CGImage? {
+        guard let url else { return nil }
+        return FoliaCrispCoverCache.shared.image(for: url)
+    }
+
+    nonisolated static func load(for url: URL?) async -> CGImage? {
+        guard let url else { return nil }
+        if let cached = FoliaCrispCoverCache.shared.image(for: url) {
+            return cached
+        }
+        do {
+            let data: Data
+            if url.isFileURL {
+                data = try Data(contentsOf: url)
+            } else {
+                data = try await ArtworkDataLoader.data(from: url, preferredPixelSize: 320)
+            }
+            try Task.checkCancellation()
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+                return nil
+            }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 320,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                return nil
+            }
+            FoliaCrispCoverCache.shared.insert(image, for: url)
+            return image
+        } catch {
+            return nil
+        }
+    }
+}
 
 struct FoliaStageView<QueueContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -41,21 +98,22 @@ struct FoliaStageView<QueueContent: View>: View {
     var usesSystemVolumeSlider: Bool = false
     var onSwitchFullScreenStyle: (() -> Void)? = nil
     var initialPlayerExpanded: Bool = false
-    var autoMixTransition: FoliaTrackTransitionContext? = nil
+    var upcomingTrack: FoliaUpcomingTrack? = nil
     let onExit: () -> Void
     @ViewBuilder var queueContent: () -> QueueContent
 
     @State private var document: FoliaLyricDocument = .empty()
+    @State private var upcomingDocument: FoliaLyricDocument?
     @State private var sourcePalette: FoliaThemePalette = .fallback
     @State private var targetPalette: FoliaThemePalette = .fallback
     @State private var incomingThemePalette: FoliaThemePalette?
     @State private var incomingThemeArtworkURL: URL?
     @State private var paletteTransitionStart: Date?
     @State private var coverImage: CGImage?
-    @State private var previousSongID: Int?
-    @State private var handoffTransition: FoliaTrackTransitionContext?
-    @State private var handoffGeneration = 0
-    @State private var wasAutoMixActive = false
+    @State private var crispCoverImage: CGImage?
+    @State private var crispCoverArtworkURL: URL?
+    @State private var upcomingCrispCoverImage: CGImage?
+    @State private var upcomingCrispCoverArtworkURL: URL?
     @State private var controlsVisible = true
     @State private var hudActivityToken = 0
     @State private var isScrubbing = false
@@ -65,20 +123,66 @@ struct FoliaStageView<QueueContent: View>: View {
     @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var thermalState = ProcessInfo.processInfo.thermalState
 
-    private var displayedTransition: FoliaTrackTransitionContext? {
-        autoMixTransition ?? handoffTransition
+    private var resolvedCrispCoverImage: CGImage? {
+        if let cached = FoliaCrispCoverLoader.cached(for: artworkURL) {
+            return cached
+        }
+        return crispCoverArtworkURL == artworkURL ? crispCoverImage : nil
+    }
+
+    private var resolvedUpcomingCrispCoverImage: CGImage? {
+        let url = upcomingTrack?.artworkURL
+        if let cached = FoliaCrispCoverLoader.cached(for: url) {
+            return cached
+        }
+        return upcomingCrispCoverArtworkURL == url ? upcomingCrispCoverImage : nil
     }
 
     private var incomingBlendPalette: FoliaThemePalette? {
-        guard let autoMixTransition,
-              autoMixTransition.incomingArtworkURL == incomingThemeArtworkURL else {
+        guard let upcomingTrack,
+              upcomingTrack.autoMixProgress != nil,
+              upcomingTrack.artworkURL == incomingThemeArtworkURL else {
             return nil
         }
         return incomingThemePalette
     }
 
     private var incomingBlendProgress: Double? {
-        autoMixTransition?.progress
+        upcomingTrack?.autoMixProgress
+    }
+
+    private var resolvedUpcomingPalette: FoliaThemePalette? {
+        guard let upcomingTrack,
+              let url = upcomingTrack.artworkURL else {
+            return nil
+        }
+        if incomingThemeArtworkURL == url, let incomingThemePalette {
+            return incomingThemePalette
+        }
+        if let cached = ArtworkAccentColorProvider.cachedDetailAssets(for: url) {
+            return FoliaThemePalette.extract(from: cached)
+        }
+        return nil
+    }
+
+    private var upcomingChapter: FoliaUpcomingChapter? {
+        guard preferences.mode.supportsContinuousTrackStream,
+              let upcomingTrack,
+              upcomingTrack.songID != songID,
+              let upcomingDocument,
+              upcomingDocument.songID == upcomingTrack.songID else {
+            return nil
+        }
+        return FoliaUpcomingChapter(
+            document: upcomingDocument,
+            artworkURL: upcomingTrack.artworkURL,
+            crispCoverImage: resolvedUpcomingCrispCoverImage,
+            palette: resolvedUpcomingPalette,
+            lyricsAdvanceTime: upcomingTrack.lyricsAdvanceTime,
+            autoMixProgress: upcomingTrack.autoMixProgress,
+            autoMixIncomingStartTime: upcomingTrack.autoMixIncomingStartTime,
+            autoMixDuration: upcomingTrack.autoMixDuration
+        )
     }
 
     private var transitionDisplayPalette: FoliaThemePalette {
@@ -149,6 +253,8 @@ struct FoliaStageView<QueueContent: View>: View {
                 paletteTransitionStart: paletteTransitionStart,
                 paletteTransitionDuration: paletteTransitionDuration,
                 coverImage: coverImage,
+                crispCoverImage: resolvedCrispCoverImage,
+                upcomingChapter: upcomingChapter,
                 visualClockOrigin: visualClockOrigin,
                 interval: visualizerInterval,
                 isPaused: pausesVisualizer,
@@ -161,9 +267,6 @@ struct FoliaStageView<QueueContent: View>: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
-            .opacity(displayedTransition != nil ? 0.36 : 1.0)
-            .scaleEffect(displayedTransition != nil && !accessibilityReduceMotion ? 0.97 : 1.0)
-            .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.42), value: displayedTransition != nil)
             .allowsHitTesting(false)
 
             // Tier 3: Subtitle overlay layer (4 Hz while playing, 0 Hz while paused)
@@ -177,32 +280,9 @@ struct FoliaStageView<QueueContent: View>: View {
                 preferences: preferences,
                 playbackTimeProvider: playbackTimeProvider
             )
-            .opacity((isPlayerExpanded || displayedTransition != nil) ? 0.10 : 1)
-            .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28), value: isPlayerExpanded || displayedTransition != nil)
+            .opacity(isPlayerExpanded ? 0.10 : 1)
+            .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28), value: isPlayerExpanded)
             .allowsHitTesting(false)
-
-            // Continuous cover/title transition card for AutoMix crossfades and track switches
-            if let transition = displayedTransition {
-                let upcomingLine = transition.isAutoMix ? nil : document.lines.first(where: \.hasReadableText)?.text
-                FoliaTrackTransitionCard(
-                    context: transition,
-                    palette: transitionDisplayPalette,
-                    upcomingLineText: upcomingLine,
-                    prefersSerif: preferences.prefersSerifTypography,
-                    reduceMotion: accessibilityReduceMotion
-                )
-                .id(transition.incomingSongID)
-                .transition(
-                    accessibilityReduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .scale(scale: 0.94)),
-                            removal: .opacity.combined(with: .scale(scale: 1.04))
-                        )
-                )
-                .zIndex(5)
-                .allowsHitTesting(false)
-            }
 
             // Dedicated static tap layer outside all TimelineViews so taps never drop.
             Color.clear
@@ -293,7 +373,7 @@ struct FoliaStageView<QueueContent: View>: View {
         .preferredColorScheme(.dark)
         .onAppear {
             rebuildDocument()
-            previousSongID = songID
+            rebuildUpcomingDocument()
             if initialPlayerExpanded, !isPlayerExpanded {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
@@ -303,52 +383,22 @@ struct FoliaStageView<QueueContent: View>: View {
             }
             scheduleHUDAutoHide()
         }
-        .onChange(of: autoMixTransition != nil) { _, active in
-            if active {
-                wasAutoMixActive = true
-            }
-        }
-        .onChange(of: songID) { oldID, newID in
+        .onChange(of: songID) {
             rebuildDocument()
+            rebuildUpcomingDocument()
             registerHUDActivity()
-            let priorID = previousSongID ?? oldID
-            previousSongID = newID
-            if priorID != 0, newID != 0, priorID != newID {
-                let followedAutoMix = wasAutoMixActive || (autoMixTransition?.incomingSongID == newID)
-                wasAutoMixActive = false
-                triggerHandoffTransition(
-                    songID: newID,
-                    title: songTitle,
-                    artist: artistName,
-                    artworkURL: artworkURL,
-                    followedAutoMix: followedAutoMix
-                )
-            }
         }
-        .task(id: handoffGeneration) {
-            guard handoffTransition != nil else { return }
-            let nowTime = max(0, playbackTimeProvider(Date()) + lyricsAdvanceTime)
-            let alreadyStartedLyrics = !document.isEmpty && FoliaRuntimeState.resolve(document: document, at: nowTime).activeLine != nil
-            let holdDuration: TimeInterval
-            if handoffTransition?.isAutoMix == true {
-                holdDuration = 0.8
-            } else if alreadyStartedLyrics {
-                holdDuration = 0.9
-            } else {
-                holdDuration = 1.6
-            }
-            do {
-                try await Task.sleep(for: .seconds(holdDuration))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.45)) {
-                handoffTransition = nil
-            }
+        .onChange(of: upcomingTrack?.songID) {
+            rebuildUpcomingDocument()
         }
-        .task(id: autoMixTransition?.incomingArtworkURL) {
-            await preloadIncomingArtworkTheme()
+        .onChange(of: upcomingTrack?.lines) {
+            rebuildUpcomingDocument()
+        }
+        .onChange(of: upcomingTrack?.duration) {
+            rebuildUpcomingDocument()
+        }
+        .task(id: upcomingTrack?.artworkURL) {
+            await preloadIncomingArtworkAssets()
         }
         .onChange(of: lines) {
             rebuildDocument()
@@ -458,6 +508,20 @@ struct FoliaStageView<QueueContent: View>: View {
         )
     }
 
+    private func rebuildUpcomingDocument() {
+        guard let upcomingTrack, upcomingTrack.songID != songID else {
+            upcomingDocument = nil
+            return
+        }
+        upcomingDocument = FoliaLyricDocument(
+            songID: upcomingTrack.songID,
+            songTitle: upcomingTrack.title,
+            artistName: upcomingTrack.artist,
+            lines: upcomingTrack.lines,
+            duration: upcomingTrack.duration
+        )
+    }
+
     private func resolvedPalette(at date: Date) -> FoliaThemePalette {
         guard let start = paletteTransitionStart, !accessibilityReduceMotion else {
             return targetPalette
@@ -471,16 +535,27 @@ struct FoliaStageView<QueueContent: View>: View {
     }
 
     private func loadArtworkTheme() async {
-        if let cached = ArtworkAccentColorProvider.cachedDetailAssets(for: artworkURL) {
+        let targetURL = artworkURL
+        if let cached = ArtworkAccentColorProvider.cachedDetailAssets(for: targetURL) {
             applyAssets(cached)
+        } else {
+            let assets = await ArtworkAccentColorProvider.shared.detailAssets(
+                for: targetURL,
+                fallbackPrefersDarkAppearance: true
+            )
+            guard !Task.isCancelled else { return }
+            applyAssets(assets)
+        }
+
+        if let cachedCover = FoliaCrispCoverLoader.cached(for: targetURL) {
+            crispCoverImage = cachedCover
+            crispCoverArtworkURL = targetURL
             return
         }
-        let assets = await ArtworkAccentColorProvider.shared.detailAssets(
-            for: artworkURL,
-            fallbackPrefersDarkAppearance: true
-        )
+        let loadedCover = await FoliaCrispCoverLoader.load(for: targetURL)
         guard !Task.isCancelled else { return }
-        applyAssets(assets)
+        crispCoverImage = loadedCover
+        crispCoverArtworkURL = targetURL
     }
 
     private func applyAssets(_ assets: ArtworkDetailAssets) {
@@ -492,45 +567,37 @@ struct FoliaStageView<QueueContent: View>: View {
         coverImage = assets.blurredBackdropImage
     }
 
-    private func preloadIncomingArtworkTheme() async {
-        guard let url = autoMixTransition?.incomingArtworkURL else {
+    private func preloadIncomingArtworkAssets() async {
+        guard let url = upcomingTrack?.artworkURL else {
             incomingThemePalette = nil
             incomingThemeArtworkURL = nil
+            upcomingCrispCoverImage = nil
+            upcomingCrispCoverArtworkURL = nil
             return
         }
+
         if let cached = ArtworkAccentColorProvider.cachedDetailAssets(for: url) {
             incomingThemePalette = FoliaThemePalette.extract(from: cached)
             incomingThemeArtworkURL = url
+        } else {
+            let assets = await ArtworkAccentColorProvider.shared.detailAssets(
+                for: url,
+                fallbackPrefersDarkAppearance: true
+            )
+            guard !Task.isCancelled else { return }
+            incomingThemePalette = FoliaThemePalette.extract(from: assets)
+            incomingThemeArtworkURL = url
+        }
+
+        if let cachedCover = FoliaCrispCoverLoader.cached(for: url) {
+            upcomingCrispCoverImage = cachedCover
+            upcomingCrispCoverArtworkURL = url
             return
         }
-        let assets = await ArtworkAccentColorProvider.shared.detailAssets(
-            for: url,
-            fallbackPrefersDarkAppearance: true
-        )
+        let loadedCover = await FoliaCrispCoverLoader.load(for: url)
         guard !Task.isCancelled else { return }
-        incomingThemePalette = FoliaThemePalette.extract(from: assets)
-        incomingThemeArtworkURL = url
-    }
-
-    private func triggerHandoffTransition(
-        songID: Int,
-        title: String,
-        artist: String,
-        artworkURL: URL?,
-        followedAutoMix: Bool
-    ) {
-        guard !title.isEmpty || artworkURL != nil else { return }
-        withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.32)) {
-            handoffTransition = FoliaTrackTransitionContext(
-                incomingSongID: songID,
-                incomingTitle: title,
-                incomingArtist: artist,
-                incomingArtworkURL: artworkURL,
-                progress: nil,
-                isAutoMix: followedAutoMix
-            )
-        }
-        handoffGeneration &+= 1
+        upcomingCrispCoverImage = loadedCover
+        upcomingCrispCoverArtworkURL = url
     }
 
     private func toggleControls() {
@@ -681,6 +748,8 @@ private struct FoliaVisualizerStageLayer: View {
     let paletteTransitionStart: Date?
     let paletteTransitionDuration: TimeInterval
     let coverImage: CGImage?
+    let crispCoverImage: CGImage?
+    let upcomingChapter: FoliaUpcomingChapter?
     let visualClockOrigin: Date
     let interval: TimeInterval
     let isPaused: Bool
@@ -755,15 +824,20 @@ private struct FoliaVisualizerStageLayer: View {
                 coverImage: coverImage,
                 isPlaying: isPlaying,
                 reduceMotion: accessibilityReduceMotion,
-                onSeek: onSeek
+                onSeek: onSeek,
+                crispCoverImage: crispCoverImage,
+                upcomingChapter: upcomingChapter,
+                unavailableMessage: errorMessage
             )
 
-            let showsInterludeHero = (errorMessage != nil && document.isEmpty)
-                || (document.isEmpty && !preferences.mode.rendersWithoutLyrics)
+            let keepsContinuousStageMounted = preferences.mode.supportsContinuousTrackStream
+                && (!songTitle.isEmpty || artworkURL != nil || crispCoverImage != nil)
+            let showsInterludeHero = (errorMessage != nil && document.isEmpty && !keepsContinuousStageMounted)
+                || (document.isEmpty && !preferences.mode.rendersWithoutLyrics && !keepsContinuousStageMounted)
                 || (!preferences.mode.rendersDuringInterlude && runtime.displayLine == nil)
 
             Group {
-                if errorMessage != nil && document.isEmpty {
+                if errorMessage != nil && document.isEmpty && !keepsContinuousStageMounted {
                     emptyOrInstrumentalLayer(palette: palette, visualTime: visualTime, audio: audio, progress: nil, upcomingLineText: nil)
                 } else if showsInterludeHero {
                     emptyOrInstrumentalLayer(

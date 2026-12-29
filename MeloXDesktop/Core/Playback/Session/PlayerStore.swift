@@ -57,6 +57,8 @@ final class PlayerStore {
         AutoMixTransitionKind?
     private(set) var autoMixIncomingSongName: String?
     private(set) var autoMixIncomingSong: Song?
+    private(set) var autoMixIncomingStartTime: TimeInterval?
+    private(set) var autoMixTransitionDuration: TimeInterval?
     private(set) var queueModeIndicator:
         QueuePlaybackModeIndicator?
     private(set) var currentBeatTimeline:
@@ -1602,6 +1604,8 @@ final class PlayerStore {
             self.autoMixIncomingSong = context.incomingSong
             self.autoMixIncomingSongName =
                 context.incomingSong.name
+            self.autoMixIncomingStartTime = plan.incomingStartTime
+            self.autoMixTransitionDuration = plan.duration
             self.autoMixTransitionProgress = 0
         }
         autoMixCoordinator.onTransitionProgress = {
@@ -1621,6 +1625,8 @@ final class PlayerStore {
             self.autoMixTransitionKind = nil
             self.autoMixIncomingSong = nil
             self.autoMixIncomingSongName = nil
+            self.autoMixIncomingStartTime = nil
+            self.autoMixTransitionDuration = nil
             self.prepareNextTrackIfNeeded()
         }
         autoMixCoordinator.onIncomingSourceResolved = { [weak self] song, source in
@@ -2230,6 +2236,8 @@ final class PlayerStore {
         autoMixTransitionKind = nil
         autoMixIncomingSong = nil
         autoMixIncomingSongName = nil
+        autoMixIncomingStartTime = nil
+        autoMixTransitionDuration = nil
         autoMixCoordinator.cancel()
     }
 

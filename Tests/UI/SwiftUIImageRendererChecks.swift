@@ -391,44 +391,277 @@ struct SwiftUIImageRendererChecks {
             entries.append(render(hero, size: sz, scale: 1.5, filename: id, group: "Folia 间奏 Hero", title: label, outDir: outDir))
         }
 
-        // 3. Folia Track Transition Cards
-        let autoMixCard = ZStack {
-            palette.backgroundColor
-            FoliaTrackTransitionCard(
-                context: FoliaTrackTransitionContext(
-                    incomingSongID: 2,
-                    incomingTitle: "星光漫游（Remix）",
-                    incomingArtist: "MeloX Ensemble",
-                    incomingArtworkURL: dummyCover,
-                    progress: 0.55,
-                    isAutoMix: true
-                ),
-                palette: palette,
-                upcomingLineText: nil,
-                prefersSerif: false,
-                reduceMotion: true
-            )
+        // 3. Folia Fume continuous track stream: exact sub-pixel rebase invariant + spliced snapshots
+        func makeSyntheticCover(topColor: (CGFloat, CGFloat, CGFloat), bottomColor: (CGFloat, CGFloat, CGFloat), accent: (CGFloat, CGFloat, CGFloat)) -> CGImage {
+            let side = 256
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(
+                data: nil,
+                width: side,
+                height: side,
+                bitsPerComponent: 8,
+                bytesPerRow: side * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            let grad = CGGradient(
+                colorsSpace: cs,
+                colors: [
+                    CGColor(red: topColor.0, green: topColor.1, blue: topColor.2, alpha: 1),
+                    CGColor(red: bottomColor.0, green: bottomColor.1, blue: bottomColor.2, alpha: 1),
+                ] as CFArray,
+                locations: [0, 1]
+            )!
+            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: side), end: CGPoint(x: side, y: 0), options: [])
+            ctx.setFillColor(CGColor(red: accent.0, green: accent.1, blue: accent.2, alpha: 0.72))
+            ctx.fillEllipse(in: CGRect(x: 56, y: 56, width: 144, height: 144))
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.35))
+            ctx.setLineWidth(4)
+            ctx.strokeEllipse(in: CGRect(x: 36, y: 36, width: 184, height: 184))
+            return ctx.makeImage()!
         }
-        entries.append(render(autoMixCard, size: CGSize(width: 600, height: 480), filename: "folia-transition-automix.png", group: "Folia 过渡卡片", title: "自动混音过渡 (55%)", outDir: outDir))
 
-        let upNextCard = ZStack {
-            palette.backgroundColor
-            FoliaTrackTransitionCard(
-                context: FoliaTrackTransitionContext(
-                    incomingSongID: 3,
-                    incomingTitle: "午后漫游",
-                    incomingArtist: "MeloX",
-                    incomingArtworkURL: dummyCover,
-                    progress: nil,
-                    isAutoMix: false
-                ),
-                palette: palette,
-                upcomingLineText: "Walking softly into the golden afternoon",
-                prefersSerif: false,
-                reduceMotion: true
+        let coverA = makeSyntheticCover(topColor: (0.16, 0.24, 0.56), bottomColor: (0.42, 0.16, 0.44), accent: (0.76, 0.84, 1.0))
+        let coverB = makeSyntheticCover(topColor: (0.58, 0.24, 0.28), bottomColor: (0.16, 0.18, 0.34), accent: (1.0, 0.74, 0.56))
+
+        let songALines = [
+            LyricLine(time: 10.0, duration: 3.5, text: "霓虹在雨幕里渐渐模糊"),
+            LyricLine(time: 14.0, duration: 3.5, text: "我们把未说完的旋律留给夜风"),
+            LyricLine(time: 18.0, duration: 3.8, text: "直到最后一个音符轻轻落定"),
+        ]
+        let songBLines = [
+            LyricLine(time: 2.0, duration: 3.2, text: "下一阵风吹开陌生的街角"),
+            LyricLine(time: 5.5, duration: 3.4, text: "阳光沿着屋檐慢慢爬上窗台"),
+            LyricLine(time: 9.2, duration: 3.4, text: "Let the morning echo carry us onward"),
+            LyricLine(time: 13.0, duration: 3.6, text: "新的序章就这样无缝衔接"),
+        ]
+        let docA = FoliaLyricDocument(songID: 101, songTitle: "夜风与霓虹", artistName: "MeloX Ensemble", lines: songALines, duration: 24)
+        let docB = FoliaLyricDocument(songID: 102, songTitle: "晨光序章", artistName: "Starlight Quartet", lines: songBLines, duration: 30)
+        let docBLong = FoliaLyricDocument(
+            songID: 103,
+            songTitle: "【bilibili音乐】一话一世界《星光漫游企划》",
+            artistName: "雪霏岚岚 & 早木旋子 / 张小她",
+            lines: songBLines,
+            duration: 30
+        )
+
+        let paletteB = FoliaThemePalette(
+            background: SIMD3(0.14, 0.08, 0.12),
+            primaryText: SIMD3(0.99, 0.96, 0.94),
+            secondaryText: SIMD3(0.86, 0.78, 0.76),
+            accent: SIMD3(1.0, 0.68, 0.50),
+            glow: SIMD3(1.0, 0.56, 0.36),
+            meshColors: Array(repeating: SIMD3(0.55, 0.28, 0.30), count: 6),
+            keywordPalette: [SIMD3(1.0, 0.68, 0.50), SIMD3(0.96, 0.48, 0.56), SIMD3(0.76, 0.72, 1.0)]
+        )
+
+        // Verify exact sub-pixel rebase invariant across Song A -> Song B advance.
+        let testSize = CGSize(width: 860, height: 640)
+        let beforeStream = FoliaFumeVisualizer.buildStreamLayout(
+            currentDocument: docA,
+            previousDocument: nil,
+            upcomingDocument: docB,
+            size: testSize,
+            fontScale: 1.0,
+            prefersSerif: false
+        )
+        let afterStream = FoliaFumeVisualizer.buildStreamLayout(
+            currentDocument: docB,
+            previousDocument: docA,
+            upcomingDocument: nil,
+            size: testSize,
+            fontScale: 1.0,
+            prefersSerif: false
+        )
+        let oldCamY = beforeStream.upcomingDivider!.centerY + 26
+        let rebase = FoliaFumeVisualizer.rebasedCameraY(
+            oldCameraY: oldCamY,
+            oldUpcomingOriginY: beforeStream.upcomingOriginY!
+        )
+        precondition(!rebase.shouldResetVelocity, "Nearby track advance should perform seamless rebase without velocity reset")
+        let oldBlockAScreenY = beforeStream.currentSection.blocks.last!.y - oldCamY
+        let newBlockAScreenY = (afterStream.previousOriginY! + afterStream.previousSection!.blocks.last!.y) - rebase.y
+        precondition(abs(newBlockAScreenY - oldBlockAScreenY) < 0.001, "Song A last line shifted during rebase: \(oldBlockAScreenY) vs \(newBlockAScreenY)")
+        let oldDividerBScreenY = beforeStream.upcomingDivider!.centerY - oldCamY
+        let newDividerBScreenY = afterStream.leadingDivider.centerY - rebase.y
+        precondition(abs(newDividerBScreenY - oldDividerBScreenY) < 0.001, "Song B divider shifted during rebase: \(oldDividerBScreenY) vs \(newDividerBScreenY)")
+        let oldBlockBScreenY = (beforeStream.upcomingOriginY! + beforeStream.upcomingSection!.blocks[0].y) - oldCamY
+        let newBlockBScreenY = afterStream.currentSection.blocks[0].y - rebase.y
+        precondition(abs(newBlockBScreenY - oldBlockBScreenY) < 0.001, "Song B first line shifted during rebase: \(oldBlockBScreenY) vs \(newBlockBScreenY)")
+
+        // Snapshot 1: iPad outro gliding onto Song B cover divider with Song A above & Song B spliced below
+        let fumeOutroInput = FoliaVisualizerInput(
+            document: docA,
+            runtime: FoliaRuntimeState.resolve(document: docA, at: 22.8),
+            playbackTime: 22.8,
+            visualTime: 22.8,
+            palette: palette,
+            audio: .zero,
+            intensity: .normal,
+            fontScale: 1.0,
+            glowIntensity: 0.85,
+            prefersSerif: false,
+            luminousEnableWordRotation: true,
+            partitaShowsGuideLines: true,
+            pendoloShowsClockworkDecor: true,
+            pendoloShowsCoverInDial: true,
+            claddaghEllipseTiltDegrees: 12,
+            dioramaShowsWaterReflection: true,
+            dioramaShowsParticleField: true,
+            artworkURL: nil,
+            monetMirrorsLayout: false,
+            monetUsesSquarePortrait: false,
+            monetUsesLineSpectrum: false,
+            cappellaShowsEmoMessages: true,
+            sonnetShowsOuterFrame: true,
+            temperaHighContrastBlocks: true,
+            nebbiaScene: .rainyCity,
+            metaphorInvertColors: false,
+            hanabiShowsCollage: false,
+            tuneScene: .auto,
+            machiScene: .auto,
+            coverImage: nil,
+            isPlaying: true,
+            reduceMotion: true,
+            onSeek: { _ in },
+            crispCoverImage: coverA,
+            upcomingChapter: FoliaUpcomingChapter(
+                document: docB,
+                artworkURL: nil,
+                crispCoverImage: coverB,
+                palette: paletteB,
+                lyricsAdvanceTime: 0,
+                autoMixProgress: nil,
+                autoMixIncomingStartTime: nil,
+                autoMixDuration: nil
             )
-        }
-        entries.append(render(upNextCard, size: CGSize(width: 600, height: 480), filename: "folia-transition-upnext.png", group: "Folia 过渡卡片", title: "普通切歌衔接", outDir: outDir))
+        )
+        entries.append(render(
+            ZStack { palette.backgroundColor; FoliaFumeVisualizer(input: fumeOutroInput) },
+            size: CGSize(width: 860, height: 640),
+            scale: 1.5,
+            filename: "fume-spliced-outro-ipad.png",
+            group: "浮名（Fume）连续拼接切歌",
+            title: "尾奏衔接封面隔断（上首尾句 + 封面 + 下首预载歌词）",
+            outDir: outDir,
+            minVariance: 6.0
+        ))
+
+        // Snapshot 2: AutoMix live crossfade where Song B's line 01 is already printing
+        let fumeLiveInput = FoliaVisualizerInput(
+            document: docA,
+            runtime: FoliaRuntimeState.resolve(document: docA, at: 22.8),
+            playbackTime: 22.8,
+            visualTime: 22.8,
+            palette: palette,
+            audio: .zero,
+            intensity: .normal,
+            fontScale: 1.0,
+            glowIntensity: 0.9,
+            prefersSerif: false,
+            luminousEnableWordRotation: true,
+            partitaShowsGuideLines: true,
+            pendoloShowsClockworkDecor: true,
+            pendoloShowsCoverInDial: true,
+            claddaghEllipseTiltDegrees: 12,
+            dioramaShowsWaterReflection: true,
+            dioramaShowsParticleField: true,
+            artworkURL: nil,
+            monetMirrorsLayout: false,
+            monetUsesSquarePortrait: false,
+            monetUsesLineSpectrum: false,
+            cappellaShowsEmoMessages: true,
+            sonnetShowsOuterFrame: true,
+            temperaHighContrastBlocks: true,
+            nebbiaScene: .rainyCity,
+            metaphorInvertColors: false,
+            hanabiShowsCollage: false,
+            tuneScene: .auto,
+            machiScene: .auto,
+            coverImage: nil,
+            isPlaying: true,
+            reduceMotion: true,
+            onSeek: { _ in },
+            crispCoverImage: coverA,
+            upcomingChapter: FoliaUpcomingChapter(
+                document: docB,
+                artworkURL: nil,
+                crispCoverImage: coverB,
+                palette: paletteB,
+                lyricsAdvanceTime: 0,
+                autoMixProgress: 0.65,
+                autoMixIncomingStartTime: 0.0,
+                autoMixDuration: 5.5
+            )
+        )
+        entries.append(render(
+            ZStack { paletteB.backgroundColor; FoliaFumeVisualizer(input: fumeLiveInput) },
+            size: CGSize(width: 860, height: 640),
+            scale: 1.5,
+            filename: "fume-spliced-automix-live.png",
+            group: "浮名（Fume）连续拼接切歌",
+            title: "AutoMix 混音中（封面进度条 + 下首第 1 句实时点亮）",
+            outDir: outDir,
+            minVariance: 6.0
+        ))
+
+        // Snapshot 3: Narrow iPhone portrait with long Chinese title wrapping cleanly beside cover
+        let fumeNarrowInput = FoliaVisualizerInput(
+            document: docA,
+            runtime: FoliaRuntimeState.resolve(document: docA, at: 22.8),
+            playbackTime: 22.8,
+            visualTime: 22.8,
+            palette: palette,
+            audio: .zero,
+            intensity: .normal,
+            fontScale: 1.0,
+            glowIntensity: 0.85,
+            prefersSerif: false,
+            luminousEnableWordRotation: true,
+            partitaShowsGuideLines: true,
+            pendoloShowsClockworkDecor: true,
+            pendoloShowsCoverInDial: true,
+            claddaghEllipseTiltDegrees: 12,
+            dioramaShowsWaterReflection: true,
+            dioramaShowsParticleField: true,
+            artworkURL: nil,
+            monetMirrorsLayout: false,
+            monetUsesSquarePortrait: false,
+            monetUsesLineSpectrum: false,
+            cappellaShowsEmoMessages: true,
+            sonnetShowsOuterFrame: true,
+            temperaHighContrastBlocks: true,
+            nebbiaScene: .rainyCity,
+            metaphorInvertColors: false,
+            hanabiShowsCollage: false,
+            tuneScene: .auto,
+            machiScene: .auto,
+            coverImage: nil,
+            isPlaying: true,
+            reduceMotion: true,
+            onSeek: { _ in },
+            crispCoverImage: coverA,
+            upcomingChapter: FoliaUpcomingChapter(
+                document: docBLong,
+                artworkURL: nil,
+                crispCoverImage: coverB,
+                palette: paletteB,
+                lyricsAdvanceTime: 0,
+                autoMixProgress: 0.45,
+                autoMixIncomingStartTime: 0.0,
+                autoMixDuration: 5.0
+            )
+        )
+        entries.append(render(
+            ZStack { palette.backgroundColor; FoliaFumeVisualizer(input: fumeNarrowInput) },
+            size: CGSize(width: 393, height: 852),
+            scale: 1.5,
+            filename: "fume-spliced-narrow-iphone.png",
+            group: "浮名（Fume）连续拼接切歌",
+            title: "iPhone 窄屏长标题自动换行（无溢出重叠）",
+            outDir: outDir,
+            minVariance: 6.0
+        ))
 
         // 4. Folia Subtitle Overlay (interlude & bilingual)
         let lines = [

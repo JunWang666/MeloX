@@ -28,6 +28,7 @@ run_renderer() {
     "$ROOT/MeloXShared/FoliaLyrics/Models/FoliaMode.swift" \
     "$ROOT/MeloXShared/FoliaLyrics/Theme/FoliaThemePalette.swift" \
     "$ROOT/MeloXShared/FoliaLyrics/Visualizers/FoliaVisualizerInput.swift" \
+    "$ROOT/MeloXShared/FoliaLyrics/Visualizers/FoliaFumeVisualizer.swift" \
     "$ROOT/MeloXShared/FoliaLyrics/Visualizers/FoliaLuminousVisualizer.swift" \
     "$ROOT/MeloXShared/FoliaLyrics/Visualizers/FoliaMindscapeVisualizer.swift" \
     "$ROOT/MeloXShared/FoliaLyrics/Visualizers/FoliaTiltVisualizer.swift" \

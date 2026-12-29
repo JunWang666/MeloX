@@ -4,18 +4,40 @@ struct DesktopFoliaFullScreenView: View {
     @Environment(DesktopAppModel.self) private var model
     let onDismiss: () -> Void
 
-    private var autoMixTransition: FoliaTrackTransitionContext? {
-        guard let progress = model.player.autoMixTransitionProgress else { return nil }
-        let incoming = model.player.autoMixIncomingSong
-        let title = incoming?.name ?? model.player.autoMixIncomingSongName ?? ""
-        guard !title.isEmpty || incoming != nil else { return nil }
-        return FoliaTrackTransitionContext(
-            incomingSongID: incoming?.id ?? -1,
-            incomingTitle: title,
-            incomingArtist: incoming?.artistText ?? "",
-            incomingArtworkURL: incoming?.album?.artworkURL,
-            progress: progress,
-            isAutoMix: true
+    private func resolvedCurrentLyrics(for song: Song?) -> [LyricLine] {
+        guard let song else { return [] }
+        if model.lyrics.songID == song.id {
+            return model.lyrics.lyrics
+        }
+        return model.lyrics.preloadedLyrics(for: song.id) ?? []
+    }
+
+    private func upcomingTrack(for song: Song?) -> FoliaUpcomingTrack? {
+        let currentID = song?.id
+        let candidate: Song? = {
+            if let incoming = model.player.autoMixIncomingSong, incoming.id != currentID {
+                return incoming
+            }
+            return model.player.nextUpcomingSong
+        }()
+        guard let nextSong = candidate,
+              !nextSong.isPodcastProgram,
+              nextSong.id != currentID else {
+            return nil
+        }
+        let nextLines = model.lyrics.preloadedLyrics(for: nextSong.id) ?? []
+        let isAutoMix = model.player.autoMixIncomingSong?.id == nextSong.id && model.player.autoMixTransitionProgress != nil
+        return FoliaUpcomingTrack(
+            songID: nextSong.id,
+            title: nextSong.name,
+            artist: nextSong.artistText,
+            artworkURL: nextSong.album?.artworkURL,
+            duration: max(TimeInterval(nextSong.durationMS) / 1_000, 1),
+            lines: nextLines,
+            lyricsAdvanceTime: model.settings.effectiveLyricsAdvanceTime(for: nextLines),
+            autoMixProgress: isAutoMix ? model.player.autoMixTransitionProgress : nil,
+            autoMixIncomingStartTime: isAutoMix ? model.player.autoMixIncomingStartTime : nil,
+            autoMixDuration: isAutoMix ? model.player.autoMixTransitionDuration : nil
         )
     }
 
@@ -32,7 +54,7 @@ struct DesktopFoliaFullScreenView: View {
 
     var body: some View {
         let song = model.player.currentSong
-        let lyrics = model.lyrics.lyrics
+        let lyrics = resolvedCurrentLyrics(for: song)
 
         FoliaStageView(
             songID: song?.id ?? 0,
@@ -73,7 +95,7 @@ struct DesktopFoliaFullScreenView: View {
             onRefreshPlaylists: { await model.library.refresh(force: true) },
             volume: model.playbackVolume.volume,
             onSetVolume: { model.playbackVolume.setVolume($0) },
-            autoMixTransition: autoMixTransition,
+            upcomingTrack: upcomingTrack(for: song),
             onExit: onDismiss,
             queueContent: {
                 DesktopQueueView(presentation: .foliaCard)

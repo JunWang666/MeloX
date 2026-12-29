@@ -296,20 +296,6 @@ struct NowPlayingView: View {
                 onDismiss: { showsFullScreenLyrics = false }
             )
         } else {
-            let skylineAutoMix: FoliaTrackTransitionContext? = {
-                guard let progress = player.autoMixTransitionProgress else { return nil }
-                let incoming = player.autoMixIncomingSong
-                let title = incoming?.name ?? player.autoMixIncomingSongName ?? ""
-                guard !title.isEmpty || incoming != nil else { return nil }
-                return FoliaTrackTransitionContext(
-                    incomingSongID: incoming?.id ?? -1,
-                    incomingTitle: title,
-                    incomingArtist: incoming?.artistText ?? "",
-                    incomingArtworkURL: incoming?.album?.artworkURL,
-                    progress: progress,
-                    isAutoMix: true
-                )
-            }()
             SkylineLyricsView(
                 songID: song.id,
                 songTitle: song.name,
@@ -318,7 +304,6 @@ struct NowPlayingView: View {
                 lyrics: lyrics,
                 errorMessage: lyricError,
                 highlightedLyricID: highlightedLyricID,
-                autoMixTransition: skylineAutoMix,
                 onSelectFoliaMode: { mode in
                     settings.foliaLyrics.mode = mode
                     withAnimation(accessibilityReduceMotion ? nil : .smooth(duration: 0.35)) {

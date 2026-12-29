@@ -36,18 +36,38 @@ struct FoliaFullScreenPlayerView: View {
         #endif
     }
 
-    private var autoMixTransition: FoliaTrackTransitionContext? {
-        guard let progress = player.autoMixTransitionProgress else { return nil }
-        let incoming = player.autoMixIncomingSong
-        let title = incoming?.name ?? player.autoMixIncomingSongName ?? ""
-        guard !title.isEmpty || incoming != nil else { return nil }
-        return FoliaTrackTransitionContext(
-            incomingSongID: incoming?.id ?? -1,
-            incomingTitle: title,
-            incomingArtist: incoming?.artistText ?? "",
-            incomingArtworkURL: incoming?.album?.artworkURL,
-            progress: progress,
-            isAutoMix: true
+    private var resolvedCurrentLyrics: [LyricLine] {
+        if lyricsStore.songID == song.id {
+            return lyrics
+        }
+        return lyricsStore.preloadedLyrics(for: song.id) ?? []
+    }
+
+    private var upcomingTrack: FoliaUpcomingTrack? {
+        let candidate: Song? = {
+            if let incoming = player.autoMixIncomingSong, incoming.id != song.id {
+                return incoming
+            }
+            return player.nextUpcomingSong
+        }()
+        guard let nextSong = candidate,
+              !nextSong.isPodcastProgram,
+              nextSong.id != song.id else {
+            return nil
+        }
+        let nextLines = lyricsStore.preloadedLyrics(for: nextSong.id) ?? []
+        let isAutoMix = player.autoMixIncomingSong?.id == nextSong.id && player.autoMixTransitionProgress != nil
+        return FoliaUpcomingTrack(
+            songID: nextSong.id,
+            title: nextSong.name,
+            artist: nextSong.artistText,
+            artworkURL: nextSong.album?.artworkURL,
+            duration: max(TimeInterval(nextSong.durationMS) / 1_000, 1),
+            lines: nextLines,
+            lyricsAdvanceTime: settings.effectiveLyricsAdvanceTime(for: nextLines),
+            autoMixProgress: isAutoMix ? player.autoMixTransitionProgress : nil,
+            autoMixIncomingStartTime: isAutoMix ? player.autoMixIncomingStartTime : nil,
+            autoMixDuration: isAutoMix ? player.autoMixTransitionDuration : nil
         )
     }
 
@@ -69,11 +89,11 @@ struct FoliaFullScreenPlayerView: View {
             artistName: song.artistText,
             artworkURL: song.album?.artworkURL,
             duration: max(player.duration, TimeInterval(song.durationMS) / 1_000, 1),
-            lines: lyrics,
+            lines: resolvedCurrentLyrics,
             errorMessage: errorMessage,
             isPlaying: player.isPlaying,
             isLoading: player.isLoading,
-            lyricsAdvanceTime: settings.effectiveLyricsAdvanceTime(for: lyrics),
+            lyricsAdvanceTime: settings.effectiveLyricsAdvanceTime(for: resolvedCurrentLyrics),
             preferences: settings.foliaLyrics,
             preferredVisualizerFPS: min(Double(settings.lyricsRefreshRate.rawValue), 60),
             playbackTimeProvider: { date in
@@ -112,7 +132,7 @@ struct FoliaFullScreenPlayerView: View {
             usesSystemVolumeSlider: settings.playerVolumeControlMode == .system,
             onSwitchFullScreenStyle: onSwitchToSkyline,
             initialPlayerExpanded: initiallyExpanded,
-            autoMixTransition: autoMixTransition,
+            upcomingTrack: upcomingTrack,
             onExit: onDismiss,
             queueContent: {
                 NowPlayingQueuePage(
