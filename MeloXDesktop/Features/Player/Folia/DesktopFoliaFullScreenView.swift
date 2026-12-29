@@ -96,6 +96,20 @@ struct DesktopFoliaFullScreenView: View {
             volume: model.playbackVolume.volume,
             onSetVolume: { model.playbackVolume.setVolume($0) },
             upcomingTrack: upcomingTrack(for: song),
+            isKaraokeSupported: model.player.isKaraokeAvailableForCurrentSong,
+            isKaraokeEnabled: model.player.isKaraokeEnabled,
+            karaokeVocalLevel: model.player.karaokeVocalLevel,
+            karaokeStatus: model.player.karaokeStatus,
+            onSetKaraokeEnabled: { enabled in
+                if enabled {
+                    model.player.enableKaraoke()
+                } else {
+                    model.player.setKaraokeEnabled(false)
+                }
+            },
+            onSetKaraokeVocalLevel: { model.player.setKaraokeVocalLevel($0) },
+            onCancelKaraokePreparation: { model.player.cancelKaraokePreparation() },
+            onExitKaraokeFromMaxVocal: { model.player.exitKaraokeFromMaxVocal() },
             onExit: onDismiss,
             queueContent: {
                 DesktopQueueView(presentation: .foliaCard)

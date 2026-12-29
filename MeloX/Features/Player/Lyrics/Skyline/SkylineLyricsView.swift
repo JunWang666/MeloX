@@ -13,6 +13,7 @@ struct SkylineLyricsView: View {
     let errorMessage: String?
     let highlightedLyricID: LyricLine.ID?
     var onSelectFoliaMode: ((FoliaMode) -> Void)? = nil
+    var showsControls: Bool = true
     let onExit: () -> Void
 
     @State private var controlsAreVisible = true
@@ -55,7 +56,7 @@ struct SkylineLyricsView: View {
         .accessibilityAction(named: L10n.string("ui.lyrics.return_standard")) {
             onExit()
         }
-        .keepsScreenAwake(settings.skylineLyrics.keepsScreenAwake)
+        .keepsScreenAwake(showsControls && settings.skylineLyrics.keepsScreenAwake)
         .onAppear {
             updateLastValidLyricIndex()
             scheduleControlsToHide()
@@ -114,11 +115,14 @@ struct SkylineLyricsView: View {
                 .contentShape(.rect)
                 .clipped()
                 .onTapGesture {
+                    guard showsControls else { return }
                     toggleControls()
                 }
             }
 
-            exitControl
+            if showsControls {
+                exitControl
+            }
         }
     }
 

@@ -32,6 +32,9 @@ final class FloatingLyricsController: NSObject {
     private let artworkLoader = FloatingLyricsArtworkLoader()
 
     @ObservationIgnored
+    private let upcomingArtworkLoader = FloatingLyricsArtworkLoader()
+
+    @ObservationIgnored
     private var pictureInPictureController: AVPictureInPictureController?
 
     @ObservationIgnored
@@ -44,13 +47,84 @@ final class FloatingLyricsController: NSObject {
     private var lastPresentation: FloatingLyricsPresentation?
 
     @ObservationIgnored
+    private var lastFullScreenSignature: String?
+
+    @ObservationIgnored
     private var lastPlaybackState: PlaybackState?
+
+    @ObservationIgnored
+    private var lastDisplayStyle: FloatingLyricsDisplayStyle?
+
+    @ObservationIgnored
+    private var lastArtworkRefreshKey: ArtworkRefreshKey?
+
+    @ObservationIgnored
+    private var lastEnqueuedPTS: CMTime = .invalid
+
+    @ObservationIgnored
+    private var cachedDocumentKey: CachedDocumentKey?
+
+    @ObservationIgnored
+    private var cachedDocument: FoliaLyricDocument = .empty()
+
+    @ObservationIgnored
+    private var cachedUpcomingKey: CachedDocumentKey?
+
+    @ObservationIgnored
+    private var cachedUpcomingDocument: FoliaLyricDocument?
+
+    @ObservationIgnored
+    private var cachedThemeURL: URL?
+
+    @ObservationIgnored
+    private var cachedDetailAssets: ArtworkDetailAssets?
+
+    @ObservationIgnored
+    private var themeLoadTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    private var cachedUpcomingThemeURL: URL?
+
+    @ObservationIgnored
+    private var cachedUpcomingDetailAssets: ArtworkDetailAssets?
+
+    @ObservationIgnored
+    private var upcomingThemeLoadTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    private let visualClockOrigin = Date()
 
     @ObservationIgnored
     private var restorationCompletion: ((Bool) -> Void)?
 
     @ObservationIgnored
     private var pictureInPictureStartTask: Task<Void, Never>?
+
+    private struct CachedDocumentKey: Equatable {
+        let songID: Int
+        let lineCount: Int
+        let firstText: String
+        let lastText: String
+        let durationBucket: Int
+    }
+
+    private struct ArtworkRefreshKey: Equatable {
+        let songID: Int?
+        let artworkURL: URL?
+        let upcomingSongID: Int?
+        let upcomingArtworkURL: URL?
+        let displayStyle: FloatingLyricsDisplayStyle
+        let isActive: Bool
+    }
+
+    var preferredSourceSize: CGSize {
+        switch settings.floatingLyrics.displayStyle {
+        case .classic:
+            FloatingLyricsPictureInPictureSource.classicSourceSize
+        case .fullScreenLyrics:
+            FloatingLyricsPictureInPictureSource.fullScreenSourceSize
+        }
+    }
 
     init(
         player: PlayerStore,
@@ -87,10 +161,23 @@ final class FloatingLyricsController: NSObject {
         pictureInPictureController = controller
     }
 
+    private var targetActiveFPS: Int {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return 30
+        }
+        let thermalState = ProcessInfo.processInfo.thermalState
+        if thermalState == .serious || thermalState == .critical {
+            return 30
+        }
+        return min(max(settings.lyricsRefreshRate.rawValue, 30), 60)
+    }
+
     func monitor() async {
-        refreshArtworkIfNeeded()
+        refreshArtworkIfNeeded(force: true)
         synchronizePlaybackState(force: true)
         refreshFrame(force: true)
+
+        var nextFrameDeadline: ContinuousClock.Instant?
 
         while !Task.isCancelled {
             let pictureInPicturePossible = pictureInPictureController?
@@ -100,29 +187,61 @@ final class FloatingLyricsController: NSObject {
             }
             refreshArtworkIfNeeded()
             synchronizePlaybackState()
-            refreshFrame()
+            if isActive || !displayLayer.isReadyForDisplay || settings.floatingLyrics.displayStyle != lastDisplayStyle {
+                refreshFrame()
+            }
 
-            do {
-                try await Task.sleep(
-                    for: .seconds(frameUpdateInterval)
-                )
-            } catch {
-                return
+            if isActive, player.isPlaying {
+                let step: Duration = targetActiveFPS >= 60
+                    ? .microseconds(16_667)
+                    : .microseconds(33_333)
+                let now = ContinuousClock.now
+                let deadline: ContinuousClock.Instant
+                if let previous = nextFrameDeadline, now <= previous.advanced(by: step * 2) {
+                    deadline = previous.advanced(by: step)
+                } else {
+                    deadline = now.advanced(by: step)
+                }
+                nextFrameDeadline = deadline
+
+                let remaining = now.duration(to: deadline)
+                let sleepDuration = remaining > .milliseconds(2) ? remaining : .milliseconds(2)
+                do {
+                    try await Task.sleep(for: sleepDuration, tolerance: .milliseconds(1))
+                } catch {
+                    return
+                }
+            } else {
+                nextFrameDeadline = nil
+                let sleepDuration: Duration = isActive ? .milliseconds(250) : .milliseconds(800)
+                do {
+                    try await Task.sleep(for: sleepDuration)
+                } catch {
+                    return
+                }
             }
         }
     }
 
     func toggle() {
+        if let pictureInPictureController, pictureInPictureController.isPictureInPictureActive {
+            stop()
+            return
+        }
+        start(with: settings.floatingLyrics.displayStyle)
+    }
+
+    func start(with style: FloatingLyricsDisplayStyle) {
         guard let pictureInPictureController else {
             errorMessage = L10n.string("ui.floating_lyrics.error.unsupported")
             return
         }
 
-        if pictureInPictureController.isPictureInPictureActive {
-            pictureInPictureStartTask?.cancel()
-            pictureInPictureStartTask = nil
-            pictureInPictureController.stopPictureInPicture()
-            return
+        let styleChanged = settings.floatingLyrics.displayStyle != style
+        if styleChanged {
+            settings.floatingLyrics.displayStyle = style
+            resetSampleBufferRenderer()
+            lastDisplayStyle = style
         }
 
         guard player.currentSong != nil else {
@@ -130,9 +249,15 @@ final class FloatingLyricsController: NSObject {
             return
         }
 
-        refreshArtworkIfNeeded()
-        synchronizePlaybackState(force: true)
+        refreshArtworkIfNeeded(force: styleChanged)
+        synchronizePlaybackState(force: styleChanged)
         refreshFrame(force: true)
+
+        if pictureInPictureController.isPictureInPictureActive {
+            errorMessage = nil
+            return
+        }
+
         isPossible = pictureInPictureController
             .isPictureInPicturePossible
 
@@ -144,6 +269,12 @@ final class FloatingLyricsController: NSObject {
         startPictureInPictureWhenReady(
             using: pictureInPictureController
         )
+    }
+
+    func stop() {
+        pictureInPictureStartTask?.cancel()
+        pictureInPictureStartTask = nil
+        pictureInPictureController?.stopPictureInPicture()
     }
 
     func attachDisplayLayer(to hostLayer: CALayer, bounds: CGRect) {
@@ -238,33 +369,68 @@ final class FloatingLyricsController: NSObject {
     }
 
     private func refreshFrame(force: Bool = false) {
-        let presentation = makePresentation()
-        guard force || presentation != lastPresentation else { return }
-
-        let sampleBufferRenderer = prepareSampleBufferRenderer()
-        guard sampleBufferRenderer.isReadyForMoreMediaData else {
-            return
+        let style = settings.floatingLyrics.displayStyle
+        if lastDisplayStyle != style {
+            resetSampleBufferRenderer()
+            lastDisplayStyle = style
         }
+
+        let fps = CMTimeScale(targetActiveFPS)
+        let frameDuration = CMTime(value: 1, timescale: fps)
+        let leadTime = CMTime(value: 1, timescale: fps)
 
         let currentTime = playbackTimebase.map {
             CMTimebaseGetTime($0)
         } ?? CMClockGetTime(CMClockGetHostTimeClock())
-        let presentationTime = player.isPlaying
-            ? CMTimeAdd(
-                currentTime,
-                FloatingLyricsFrameRenderer.presentationLeadTime
-            )
+        var presentationTime = player.isPlaying
+            ? CMTimeAdd(currentTime, leadTime)
             : currentTime
-        guard let sampleBuffer = frameRenderer.makeSampleBuffer(
-            presentation: presentation,
-            artworkImage: artworkLoader.image,
-            presentationTime: presentationTime
-        ) else {
-            return
+        if player.isPlaying,
+           lastEnqueuedPTS.isValid,
+           CMTimeCompare(presentationTime, lastEnqueuedPTS) <= 0 {
+            presentationTime = CMTimeAdd(lastEnqueuedPTS, CMTime(value: 1, timescale: 600))
         }
 
-        sampleBufferRenderer.enqueue(sampleBuffer)
-        lastPresentation = presentation
+        switch style {
+        case .classic:
+            let presentation = makePresentation()
+            guard force || presentation != lastPresentation else { return }
+
+            let sampleBufferRenderer = prepareSampleBufferRenderer()
+            guard sampleBufferRenderer.isReadyForMoreMediaData else { return }
+            guard let sampleBuffer = frameRenderer.makeSampleBuffer(
+                presentation: presentation,
+                artworkImage: artworkLoader.image,
+                blurredArtworkImage: artworkLoader.blurredImage,
+                presentationTime: presentationTime,
+                frameDuration: frameDuration
+            ) else {
+                return
+            }
+            sampleBufferRenderer.enqueue(sampleBuffer)
+            lastEnqueuedPTS = presentationTime
+            lastPresentation = presentation
+            lastFullScreenSignature = nil
+
+        case .fullScreenLyrics:
+            let snapshot = makeFullScreenSnapshot()
+            let signature = snapshot.renderSignature
+            guard force || signature != lastFullScreenSignature else { return }
+
+            let sampleBufferRenderer = prepareSampleBufferRenderer()
+            guard sampleBufferRenderer.isReadyForMoreMediaData else { return }
+            guard let sampleBuffer = frameRenderer.makeFullScreenSampleBuffer(
+                snapshot: snapshot,
+                presentationTime: presentationTime,
+                frameDuration: frameDuration
+            ) else {
+                return
+            }
+            sampleBufferRenderer.enqueue(sampleBuffer)
+            lastEnqueuedPTS = presentationTime
+            lastFullScreenSignature = signature
+            lastPresentation = nil
+        }
     }
 
     private func startPictureInPictureWhenReady(
@@ -309,6 +475,8 @@ final class FloatingLyricsController: NSObject {
             || renderer.requiresFlushToResumeDecoding {
             renderer.flush()
             lastPresentation = nil
+            lastFullScreenSignature = nil
+            lastEnqueuedPTS = .invalid
         }
         return renderer
     }
@@ -316,26 +484,268 @@ final class FloatingLyricsController: NSObject {
     private func resetSampleBufferRenderer() {
         displayLayer.sampleBufferRenderer.flush()
         lastPresentation = nil
+        lastFullScreenSignature = nil
+        lastEnqueuedPTS = .invalid
     }
 
-    private var frameUpdateInterval: TimeInterval {
-        if isActive, player.isPlaying {
-            return max(
-                settings.lyricsRefreshRate.minimumInterval,
-                1.0 / 30.0
-            )
-        }
-        return isActive ? 0.25 : 0.8
-    }
-
-    private func refreshArtworkIfNeeded() {
+    private func refreshArtworkIfNeeded(force: Bool = false) {
         let song = player.currentSong
+        let currentURL = song?.album?.artworkURL
+        let upcomingSong = resolveUpcomingSong(currentSong: song)
+        let upcomingURL = upcomingSong?.album?.artworkURL
+        let key = ArtworkRefreshKey(
+            songID: song?.id,
+            artworkURL: currentURL,
+            upcomingSongID: upcomingSong?.id,
+            upcomingArtworkURL: upcomingURL,
+            displayStyle: settings.floatingLyrics.displayStyle,
+            isActive: isActive
+        )
+        guard force || key != lastArtworkRefreshKey else {
+            return
+        }
+        lastArtworkRefreshKey = key
+
         artworkLoader.loadIfNeeded(
             songID: song?.id,
-            url: song?.album?.artworkURL
+            url: currentURL
         ) { [weak self] in
             self?.refreshFrame(force: true)
         }
+
+        let needsFullScreenAssets = isActive || settings.floatingLyrics.displayStyle == .fullScreenLyrics
+        guard needsFullScreenAssets else {
+            return
+        }
+
+        if cachedThemeURL != currentURL {
+            cachedThemeURL = currentURL
+            cachedDetailAssets = ArtworkAccentColorProvider.cachedDetailAssets(for: currentURL)
+            themeLoadTask?.cancel()
+            themeLoadTask = nil
+            if currentURL != nil, cachedDetailAssets == nil {
+                themeLoadTask = Task { [weak self] in
+                    await self?.loadThemeAssets()
+                }
+            }
+        }
+
+        upcomingArtworkLoader.loadIfNeeded(
+            songID: upcomingSong?.id,
+            url: upcomingURL
+        ) { [weak self] in
+            guard let self, self.isActive else { return }
+            self.refreshFrame(force: true)
+        }
+
+        if cachedUpcomingThemeURL != upcomingURL {
+            cachedUpcomingThemeURL = upcomingURL
+            cachedUpcomingDetailAssets = ArtworkAccentColorProvider.cachedDetailAssets(for: upcomingURL)
+            upcomingThemeLoadTask?.cancel()
+            upcomingThemeLoadTask = nil
+            if upcomingURL != nil, cachedUpcomingDetailAssets == nil {
+                upcomingThemeLoadTask = Task { [weak self] in
+                    await self?.loadUpcomingThemeAssets()
+                }
+            }
+        }
+    }
+
+    private func loadThemeAssets() async {
+        guard let url = cachedThemeURL else { return }
+        let box = await ArtworkAccentColorProvider.shared.detailAssetsBox(
+            for: url,
+            fallbackPrefersDarkAppearance: true
+        )
+        guard !Task.isCancelled, cachedThemeURL == url else { return }
+        cachedDetailAssets = box.assets
+        if isActive || settings.floatingLyrics.displayStyle == .fullScreenLyrics {
+            refreshFrame(force: true)
+        }
+    }
+
+    private func loadUpcomingThemeAssets() async {
+        guard let url = cachedUpcomingThemeURL else { return }
+        let box = await ArtworkAccentColorProvider.shared.detailAssetsBox(
+            for: url,
+            fallbackPrefersDarkAppearance: true
+        )
+        guard !Task.isCancelled, cachedUpcomingThemeURL == url else { return }
+        cachedUpcomingDetailAssets = box.assets
+    }
+
+    private func resolveUpcomingSong(currentSong: Song?) -> Song? {
+        let candidate: Song? = {
+            if let incoming = player.autoMixIncomingSong, incoming.id != currentSong?.id {
+                return incoming
+            }
+            return player.nextUpcomingSong
+        }()
+        guard let nextSong = candidate,
+              !nextSong.isPodcastProgram,
+              nextSong.id != currentSong?.id else {
+            return nil
+        }
+        return nextSong
+    }
+
+    private func resolvedDocument(for song: Song, lines: [LyricLine], duration: TimeInterval) -> FoliaLyricDocument {
+        let key = CachedDocumentKey(
+            songID: song.id,
+            lineCount: lines.count,
+            firstText: lines.first?.text ?? "",
+            lastText: lines.last?.text ?? "",
+            durationBucket: Int(duration.rounded())
+        )
+        if cachedDocumentKey == key {
+            return cachedDocument
+        }
+        let doc = FoliaLyricDocument(
+            songID: song.id,
+            songTitle: song.name,
+            artistName: song.artistText,
+            lines: lines,
+            duration: duration
+        )
+        cachedDocumentKey = key
+        cachedDocument = doc
+        return doc
+    }
+
+    private func resolvedUpcomingDocument(for song: Song, lines: [LyricLine], duration: TimeInterval) -> FoliaLyricDocument {
+        let key = CachedDocumentKey(
+            songID: song.id,
+            lineCount: lines.count,
+            firstText: lines.first?.text ?? "",
+            lastText: lines.last?.text ?? "",
+            durationBucket: Int(duration.rounded())
+        )
+        if cachedUpcomingKey == key, let cachedUpcomingDocument {
+            return cachedUpcomingDocument
+        }
+        let doc = FoliaLyricDocument(
+            songID: song.id,
+            songTitle: song.name,
+            artistName: song.artistText,
+            lines: lines,
+            duration: duration
+        )
+        cachedUpcomingKey = key
+        cachedUpcomingDocument = doc
+        return doc
+    }
+
+    private func makeFullScreenSnapshot() -> FloatingLyricsFullScreenSnapshot {
+        let visualTime = Date().timeIntervalSince(visualClockOrigin)
+        let foliaCfg = FoliaPiPConfig(from: settings.foliaLyrics)
+        let palette = cachedDetailAssets.map(FoliaThemePalette.extract(from:)) ?? .fallback
+
+        guard let song = player.currentSong else {
+            let skylineCfg = SkylinePiPConfig(settings: settings, hasSyllableSyncedLyrics: false)
+            return FloatingLyricsFullScreenSnapshot(
+                fullScreenStyle: settings.fullScreenLyricsStyle,
+                document: .empty(),
+                upcomingChapter: nil,
+                songTitle: "",
+                artistName: "",
+                artworkURL: nil,
+                playbackTime: 0,
+                visualTime: visualTime,
+                palette: .fallback,
+                blurredCoverImage: nil,
+                crispCoverImage: nil,
+                audio: .zero,
+                foliaSettings: foliaCfg,
+                skylineLines: [],
+                skylineActiveIndex: nil,
+                skylineAccentRGB: ArtworkAccentColorProvider.fallback,
+                skylineSettings: skylineCfg,
+                isPlaying: false,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                unavailableMessage: L10n.string("ui.floating_lyrics.play_to_show")
+            )
+        }
+
+        let lines = lyricsStore.songID == song.id
+            ? lyricsStore.lyrics
+            : (lyricsStore.preloadedLyrics(for: song.id) ?? [])
+        let advanceTime = settings.effectiveLyricsAdvanceTime(for: lines)
+        let rawPlayback = player.estimatedProgress()
+        let playbackTime = max(0, rawPlayback + advanceTime)
+        let duration = max(player.duration, TimeInterval(song.durationMS) / 1_000, 1)
+        let doc = resolvedDocument(for: song, lines: lines, duration: duration)
+
+        var upcomingChapter: FoliaUpcomingChapter?
+        if foliaCfg.mode.supportsContinuousTrackStream,
+           let nextSong = resolveUpcomingSong(currentSong: song) {
+            let nextLines = lyricsStore.preloadedLyrics(for: nextSong.id) ?? []
+            let nextDuration = max(TimeInterval(nextSong.durationMS) / 1_000, 1)
+            let nextDoc = resolvedUpcomingDocument(for: nextSong, lines: nextLines, duration: nextDuration)
+            let isAutoMix = player.autoMixIncomingSong?.id == nextSong.id && player.autoMixTransitionProgress != nil
+            let nextPalette = cachedUpcomingDetailAssets.map(FoliaThemePalette.extract(from:))
+            upcomingChapter = FoliaUpcomingChapter(
+                document: nextDoc,
+                artworkURL: nextSong.album?.artworkURL,
+                crispCoverImage: upcomingArtworkLoader.image,
+                palette: nextPalette,
+                lyricsAdvanceTime: settings.effectiveLyricsAdvanceTime(for: nextLines),
+                autoMixProgress: isAutoMix ? player.autoMixTransitionProgress : nil,
+                autoMixIncomingStartTime: isAutoMix ? player.autoMixIncomingStartTime : nil,
+                autoMixDuration: isAutoMix ? player.autoMixTransitionDuration : nil
+            )
+        }
+
+        let runtime = FoliaRuntimeState.resolve(document: doc, at: playbackTime)
+        let spectrum = player.currentAudioSpectrum
+        let beat = player.isPlaying ? (player.currentBeatTimeline?.vignettePulse(at: rawPlayback) ?? 0) : 0
+        let audio = FoliaAudioEnergy.sample(
+            playbackTime: rawPlayback,
+            isPlaying: player.isPlaying,
+            spectrumLow: player.isPlaying ? spectrum.low : 0,
+            spectrumMid: player.isPlaying ? spectrum.mid : 0,
+            spectrumHigh: player.isPlaying ? spectrum.high : 0,
+            spectrumOverall: player.isPlaying ? spectrum.overall : 0,
+            beatPulse: beat,
+            activeLine: runtime.activeLine
+        )
+
+        let hasSyllable = lines.contains(where: \.isSyllableSynced)
+        let position = LyricPlaybackTimeline.position(at: playbackTime, in: lines)
+        let activeIdx = position.highlightedLyricID.flatMap { id in
+            lines.firstIndex(where: { $0.id == id })
+        }
+        let skylineCfg = SkylinePiPConfig(settings: settings, hasSyllableSyncedLyrics: hasSyllable)
+        let skylineAccent = cachedDetailAssets?.palette.accentRGB ?? ArtworkAccentColorProvider.fallback
+
+        let unavailableMessage: String?
+        if lines.isEmpty && lyricsStore.songID == song.id {
+            unavailableMessage = lyricsStore.errorMessage
+        } else {
+            unavailableMessage = nil
+        }
+
+        return FloatingLyricsFullScreenSnapshot(
+            fullScreenStyle: settings.fullScreenLyricsStyle,
+            document: doc,
+            upcomingChapter: upcomingChapter,
+            songTitle: song.name,
+            artistName: song.artistText,
+            artworkURL: song.album?.artworkURL,
+            playbackTime: playbackTime,
+            visualTime: visualTime,
+            palette: palette,
+            blurredCoverImage: cachedDetailAssets?.blurredBackdropImage,
+            crispCoverImage: artworkLoader.image,
+            audio: audio,
+            foliaSettings: foliaCfg,
+            skylineLines: lines,
+            skylineActiveIndex: activeIdx,
+            skylineAccentRGB: skylineAccent,
+            skylineSettings: skylineCfg,
+            isPlaying: player.isPlaying,
+            reduceMotion: UIAccessibility.isReduceMotionEnabled,
+            unavailableMessage: unavailableMessage
+        )
     }
 
     private func makePresentation() -> FloatingLyricsPresentation {

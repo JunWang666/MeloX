@@ -15,19 +15,17 @@ struct NowPlayingView: View {
     @State private var hasDisplayDivision = false
     @State private var viewportSize = CGSize.zero
     @State private var showsFullScreenLyrics = false
+    @State private var isFoliaPlayerExpanded = false
     @Namespace private var pageArtworkNamespace
 
     init(initialPage: NowPlayingPage = .artwork, initialFullScreenLyrics: Bool = false) {
         _page = State(initialValue: initialPage)
         #if DEBUG && targetEnvironment(simulator)
-        if initialFullScreenLyrics || (MeloXDesignPreview.isEnabled && MeloXDesignPreview.initialFullScreenLyrics) {
-            _showsFullScreenLyrics = State(initialValue: true)
-        }
-        #elseif DEBUG
-        if initialFullScreenLyrics {
-            _showsFullScreenLyrics = State(initialValue: true)
-        }
+        let shouldStartFullScreen = initialFullScreenLyrics || (MeloXDesignPreview.isEnabled && MeloXDesignPreview.initialFullScreenLyrics)
+        #else
+        let shouldStartFullScreen = initialFullScreenLyrics
         #endif
+        _showsFullScreenLyrics = State(initialValue: shouldStartFullScreen)
     }
 
     var body: some View {
@@ -124,7 +122,7 @@ struct NowPlayingView: View {
                             )
                     }
 
-                    if player.isKaraokeEnabled && player.karaokeStatus.isPreparing {
+                    if player.isKaraokeEnabled && player.karaokeStatus.isPreparing && !isFoliaPlayerExpanded {
                         KaraokePreparationToastView(
                             status: player.karaokeStatus,
                             onCancel: { player.cancelKaraokePreparation() }
@@ -227,6 +225,11 @@ struct NowPlayingView: View {
             }
             player.dismissModeToast(id: toast.id)
         }
+        .onChange(of: showsFullScreenLyrics) { _, showing in
+            if !showing {
+                isFoliaPlayerExpanded = false
+            }
+        }
         .onChange(of: player.currentSong?.id) {
             resetPodcastPageIfNeeded()
         }
@@ -261,12 +264,14 @@ struct NowPlayingView: View {
     }
 
     private func resetPodcastPageIfNeeded() {
-        guard player.currentSong?.isPodcastProgram == true else {
-            return
-        }
-        showsFullScreenLyrics = false
-        if page == .lyrics {
-            page = usesExpandedLayout ? .queue : .artwork
+        guard let song = player.currentSong else { return }
+        if song.isPodcastProgram {
+            showsFullScreenLyrics = false
+            if page == .lyrics || page == .comments {
+                page = usesExpandedLayout ? .queue : .artwork
+            }
+        } else if song.id <= 0 && page == .comments {
+            page = usesExpandedLayout ? .lyrics : .artwork
         }
     }
 
@@ -293,7 +298,13 @@ struct NowPlayingView: View {
                         settings.fullScreenLyricsStyle = .skyline
                     }
                 },
-                onDismiss: { showsFullScreenLyrics = false }
+                onPlayerExpandedChange: { expanded in
+                    isFoliaPlayerExpanded = expanded
+                },
+                onDismiss: {
+                    isFoliaPlayerExpanded = false
+                    showsFullScreenLyrics = false
+                }
             )
         } else {
             SkylineLyricsView(
@@ -317,7 +328,7 @@ struct NowPlayingView: View {
 
     private var isShowingLyrics: Bool {
         guard player.currentSong?.isPodcastProgram != true else { return false }
-        return usesExpandedLayout ? page != .queue : page == .lyrics
+        return usesExpandedLayout ? (page != .queue && page != .comments) : page == .lyrics
     }
 
     private var hidesLyricsControls: Bool {

@@ -12,8 +12,17 @@ struct NowPlayingTabletView: View {
     let onExpandLyrics: () -> Void
     let onLyricsContentPrepared: () -> Void
 
+    private var showsCommentsTab: Bool {
+        !song.isPodcastProgram && song.id > 0
+    }
+
     private var effectiveRightPage: NowPlayingPage {
-        song.isPodcastProgram ? .queue : (page == .queue ? .queue : .lyrics)
+        if song.isPodcastProgram { return .queue }
+        switch page {
+        case .queue: return .queue
+        case .comments: return showsCommentsTab ? .comments : .lyrics
+        case .artwork, .lyrics: return .lyrics
+        }
     }
 
     private var splitRightPageBinding: Binding<NowPlayingPage> {
@@ -104,7 +113,8 @@ struct NowPlayingTabletView: View {
                             NowPlayingTabBar(
                                 style: .splitPanel(itemHeight: buttonDiameter),
                                 page: splitRightPageBinding,
-                                isPodcastProgram: song.isPodcastProgram
+                                isPodcastProgram: song.isPodcastProgram,
+                                showsCommentsTab: showsCommentsTab
                             )
                         }
 

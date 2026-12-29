@@ -2,7 +2,9 @@ import SwiftUI
 import UIKit
 
 struct FloatingLyricsPictureInPictureSource: UIViewRepresentable {
-    static let sourceSize = CGSize(width: 96, height: 32)
+    static let classicSourceSize = CGSize(width: 96, height: 32)
+    static let fullScreenSourceSize = CGSize(width: 96, height: 54)
+    static let sourceSize = classicSourceSize
 
     let controller: FloatingLyricsController
 

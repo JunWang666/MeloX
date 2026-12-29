@@ -15,8 +15,17 @@ struct NowPlayingAdaptiveView: View {
     let onExpandLyrics: () -> Void
     let onLyricsContentPrepared: () -> Void
 
+    private var showsCommentsTab: Bool {
+        !song.isPodcastProgram && song.id > 0
+    }
+
     private var effectiveRightPage: NowPlayingPage {
-        song.isPodcastProgram ? .queue : (page == .queue ? .queue : .lyrics)
+        if song.isPodcastProgram { return .queue }
+        switch page {
+        case .queue: return .queue
+        case .comments: return showsCommentsTab ? .comments : .lyrics
+        case .artwork, .lyrics: return .lyrics
+        }
     }
 
     var body: some View {
@@ -134,6 +143,13 @@ struct NowPlayingAdaptiveView: View {
             pageButton(.queue, title: "ui.player.queue", systemImage: "list.bullet")
         }
         .visibilityPriority(.high)
+
+        if showsCommentsTab {
+            ToolbarItem(placement: .bottomBar) {
+                pageButton(.comments, title: "ui.comments.title", systemImage: "bubble.left.and.bubble.right")
+            }
+            .visibilityPriority(.high)
+        }
     }
 
     private func pageButton(

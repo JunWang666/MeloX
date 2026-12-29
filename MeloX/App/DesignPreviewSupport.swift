@@ -5,6 +5,7 @@ import SwiftUI
 extension EnvironmentValues {
     @Entry var previewKaraokeControlExpanded: Bool = false
     @Entry var previewFoliaPlayerExpanded: Bool = false
+    @Entry var previewFoliaInitialTab: FoliaCardTab = .playback
 }
 
 /// Simulator UI checks use a local queue and original placeholder lyrics.
@@ -171,6 +172,108 @@ enum MeloXDesignPreview {
             .recommendedPlaylists: HomeRecommendationFallback(title: .standard, content: .playlists(playlists)),
             .recentlyTrending: HomeRecommendationFallback(title: .standard, content: .songs(songs)),
         ]
+    }
+
+    static func sampleComments(for song: Song) -> (
+        hot: [SongComment],
+        latest: [SongComment],
+        total: Int,
+        sampleThread: [Int64: SongCommentFloorThread]
+    ) {
+        let userA = SongCommentUser(id: 1001, nickname: "林间风声", avatarURLString: covers[0])
+        let userB = SongCommentUser(id: 1002, nickname: "Starlight_Ace", avatarURLString: covers[1])
+        let userC = SongCommentUser(id: 1003, nickname: "晚风拾光", avatarURLString: covers[2])
+        let userD = SongCommentUser(id: 1004, nickname: "EchoRunner", avatarURLString: covers[0])
+
+        let reply1 = SongComment(
+            id: 2001,
+            user: userC,
+            content: "副歌弦乐推上来那一下真的起鸡皮疙瘩，耳机音量直接拉满。",
+            timeDescription: "2小时前",
+            likedCount: 386,
+            isLiked: true,
+            replies: [
+                SongCommentReply(user: userA, content: "前奏响起来的时候，感觉整个人一下就安静下来了。")
+            ],
+            ipLocation: SongCommentIPLocation(location: "上海")
+        )
+
+        let reply2 = SongComment(
+            id: 2002,
+            user: userD,
+            content: "Same here — headphones on at midnight hits completely differently.",
+            timeDescription: "1小时前",
+            likedCount: 124,
+            ipLocation: SongCommentIPLocation(location: "广东")
+        )
+
+        let hot1 = SongComment(
+            id: 101,
+            user: userA,
+            content: "前奏响起来的时候，感觉整个人一下就安静下来了。不管白天多匆忙，戴上耳机这四分钟只属于自己。",
+            timeDescription: "2026年12月18日",
+            likedCount: 14_280,
+            isLiked: true,
+            ipLocation: SongCommentIPLocation(location: "浙江"),
+            floorSummary: SongCommentFloorSummary(replyCount: 18)
+        )
+
+        let hot2 = SongComment(
+            id: 102,
+            user: userB,
+            content: "The harmonies right before the bridge feel like flying through clouds after a long storm. Pure timeless soundtrack energy.",
+            timeDescription: "2026年12月20日",
+            likedCount: 8_420,
+            isLiked: false,
+            replies: [
+                SongCommentReply(user: userC, content: "特别是 2:14 那个转调，每次听到都会停下来。")
+            ],
+            ipLocation: SongCommentIPLocation(location: "北京"),
+            floorSummary: SongCommentFloorSummary(replyCount: 7)
+        )
+
+        let hot3 = SongComment(
+            id: 103,
+            user: userC,
+            content: "在高铁靠窗的位置看着晚霞单曲循环了十遍，希望看到这条评论的你今晚也能睡个好觉。",
+            timeDescription: "2026年12月22日",
+            likedCount: 3_156,
+            ipLocation: SongCommentIPLocation(location: "江苏")
+        )
+
+        let latest1 = SongComment(
+            id: 301,
+            user: userD,
+            content: "刚发现配合全屏歌词看真的太绝了，氛围感直接拉满。",
+            timeDescription: "5分钟前",
+            likedCount: 19,
+            ipLocation: SongCommentIPLocation(location: "四川")
+        )
+
+        let latest2 = SongComment(
+            id: 302,
+            user: userA,
+            content: "加班回家的地铁上随机到这首，心情一下子轻快不少。",
+            timeDescription: "18分钟前",
+            likedCount: 42,
+            isLiked: true,
+            ipLocation: SongCommentIPLocation(location: "上海")
+        )
+
+        let thread = SongCommentFloorThread(
+            parentCommentID: hot1.id,
+            ownerComment: hot1,
+            comments: [reply1, reply2],
+            hasMore: true,
+            totalCount: 18
+        )
+
+        return (
+            hot: [hot1, hot2, hot3],
+            latest: [latest1, latest2, hot3],
+            total: 12_846,
+            sampleThread: [hot1.id: thread]
+        )
     }
 }
 

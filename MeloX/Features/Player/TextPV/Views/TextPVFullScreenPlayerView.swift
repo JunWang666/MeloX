@@ -136,7 +136,8 @@ struct TextPVFullScreenPlayerView: View {
             NowPlayingTabBar(
                 style: .compact(itemHeight: 42),
                 page: $page,
-                isPodcastProgram: song.isPodcastProgram
+                isPodcastProgram: song.isPodcastProgram,
+                showsCommentsTab: !song.isPodcastProgram && song.id > 0
             )
             .padding(.top, 4)
         }

@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class FloatingLyricsArtworkLoader {
     private(set) var image: CGImage?
+    private(set) var blurredImage: CGImage?
 
     private var selectedSongID: Int?
     private var selectedURL: URL?
@@ -23,6 +24,7 @@ final class FloatingLyricsArtworkLoader {
         selectedSongID = songID
         selectedURL = url
         image = nil
+        blurredImage = nil
         loadTask?.cancel()
 
         guard let songID, let url else { return }
@@ -43,12 +45,14 @@ final class FloatingLyricsArtworkLoader {
                       let loadedImage = self?.makeDisplayImage(
                         from: sourceImage
                       ),
-                      self?.selectedSongID == songID,
-                      self?.selectedURL == url else {
+                      let self,
+                      self.selectedSongID == songID,
+                      self.selectedURL == url else {
                     return
                 }
 
-                self?.image = loadedImage
+                self.image = loadedImage
+                self.blurredImage = self.makeBlurredImage(from: sourceImage)
                 onImageLoaded()
             } catch {
                 return
@@ -75,6 +79,35 @@ final class FloatingLyricsArtworkLoader {
         return context.createCGImage(
             preparedImage,
             from: outputExtent,
+            format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+        )
+    }
+
+    private func makeBlurredImage(from sourceImage: CIImage) -> CGImage? {
+        let extent = sourceImage.extent.integral
+        guard !extent.isEmpty, !extent.isInfinite else { return nil }
+
+        let maximumDimension = max(extent.width, extent.height)
+        let targetMaxEdge: CGFloat = 120
+        let preparedImage: CIImage
+        if maximumDimension > targetMaxEdge {
+            let scale = targetMaxEdge / maximumDimension
+            preparedImage = sourceImage.transformed(
+                by: CGAffineTransform(scaleX: scale, y: scale)
+            )
+        } else {
+            preparedImage = sourceImage
+        }
+
+        let cropExtent = preparedImage.extent.integral
+        let blurred = preparedImage
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: 14)
+            .cropped(to: cropExtent)
+        return context.createCGImage(
+            blurred,
+            from: cropExtent,
             format: .RGBA8,
             colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
         )

@@ -34,7 +34,7 @@ struct ArtworkDetailAssets: @unchecked Sendable {
     }
 }
 
-private nonisolated final class ArtworkDetailAssetsBox: NSObject, @unchecked Sendable {
+nonisolated final class ArtworkDetailAssetsBox: NSObject, @unchecked Sendable {
     let assets: ArtworkDetailAssets
 
     init(_ assets: ArtworkDetailAssets) {
@@ -50,16 +50,20 @@ private nonisolated final class ArtworkDetailAssetsCache: @unchecked Sendable {
         storage.totalCostLimit = 12 * 1_024 * 1_024
     }
 
+    func box(for url: URL) -> ArtworkDetailAssetsBox? {
+        storage.object(forKey: url as NSURL)
+    }
+
     func assets(for url: URL) -> ArtworkDetailAssets? {
         storage.object(forKey: url as NSURL)?.assets
     }
 
-    func insert(_ assets: ArtworkDetailAssets, for url: URL) {
-        let pixelCost = assets.blurredBackdropImage.map {
+    func insert(_ box: ArtworkDetailAssetsBox, for url: URL) {
+        let pixelCost = box.assets.blurredBackdropImage.map {
             $0.width * $0.height * 4
         } ?? 0
         storage.setObject(
-            ArtworkDetailAssetsBox(assets),
+            box,
             forKey: url as NSURL,
             cost: pixelCost
         )
@@ -112,13 +116,23 @@ actor ArtworkAccentColorProvider {
         for artworkURL: URL?,
         fallbackPrefersDarkAppearance: Bool = false
     ) async -> ArtworkDetailAssets {
+        await detailAssetsBox(
+            for: artworkURL,
+            fallbackPrefersDarkAppearance: fallbackPrefersDarkAppearance
+        ).assets
+    }
+
+    func detailAssetsBox(
+        for artworkURL: URL?,
+        fallbackPrefersDarkAppearance: Bool = false
+    ) async -> ArtworkDetailAssetsBox {
         guard let artworkURL else {
-            return .fallback(
-                prefersDarkAppearance: fallbackPrefersDarkAppearance
+            return ArtworkDetailAssetsBox(
+                .fallback(prefersDarkAppearance: fallbackPrefersDarkAppearance)
             )
         }
-        if let cachedAssets = Self.assetsCache.assets(for: artworkURL) {
-            return cachedAssets
+        if let cachedBox = Self.assetsCache.box(for: artworkURL) {
+            return cachedBox
         }
 
         do {
@@ -129,29 +143,31 @@ actor ArtworkAccentColorProvider {
                 data: data,
                 options: [.applyOrientationProperty: true]
             ) else {
-                return .fallback(
-                    prefersDarkAppearance: fallbackPrefersDarkAppearance
+                return ArtworkDetailAssetsBox(
+                    .fallback(prefersDarkAppearance: fallbackPrefersDarkAppearance)
                 )
             }
 
             let preparedImage = downsampled(image)
-            let assets = ArtworkDetailAssets(
-                palette: makeDetailPalette(
-                    from: averageColor(of: preparedImage)
-                ),
-                flowingLightPalette:
-                    makeFlowingLightPalette(
-                        from: preparedImage
+            let box = ArtworkDetailAssetsBox(
+                ArtworkDetailAssets(
+                    palette: makeDetailPalette(
+                        from: averageColor(of: preparedImage)
                     ),
-                blurredBackdropImage: makeBlurredBackdrop(
-                    from: preparedImage
+                    flowingLightPalette:
+                        makeFlowingLightPalette(
+                            from: preparedImage
+                        ),
+                    blurredBackdropImage: makeBlurredBackdrop(
+                        from: preparedImage
+                    )
                 )
             )
-            Self.assetsCache.insert(assets, for: artworkURL)
-            return assets
+            Self.assetsCache.insert(box, for: artworkURL)
+            return box
         } catch {
-            return .fallback(
-                prefersDarkAppearance: fallbackPrefersDarkAppearance
+            return ArtworkDetailAssetsBox(
+                .fallback(prefersDarkAppearance: fallbackPrefersDarkAppearance)
             )
         }
     }

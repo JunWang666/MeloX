@@ -1,19 +1,53 @@
 import Foundation
 import Observation
 
+enum FloatingLyricsDisplayStyle: String, CaseIterable, Identifiable, Sendable {
+    case classic
+    case fullScreenLyrics
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .classic: L10n.string("ui.floating_lyrics.style.classic")
+        case .fullScreenLyrics: L10n.string("ui.floating_lyrics.style.fullscreen")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .classic: "pip"
+        case .fullScreenLyrics: "sparkles.rectangle.stack"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .classic: L10n.string("ui.floating_lyrics.style.classic")
+        case .fullScreenLyrics: L10n.string("ui.floating_lyrics.style.fullscreen")
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class FloatingLyricsPreferences {
     static let fontScaleRange = 0.75...1.35
     static let defaultFontScale = 1.0
+    static let defaultDisplayStyle: FloatingLyricsDisplayStyle = .classic
 
     private enum Key {
+        static let displayStyle = "floatingLyrics.displayStyle"
         static let showsPlayerButton = "floatingLyrics.showsPlayerButton"
         static let movesAirPlay = "floatingLyrics.movesAirPlay"
         static let showsTranslation = "floatingLyrics.showsTranslation"
         static let showsNextLine = "floatingLyrics.showsNextLine"
         static let backgroundOpacity = "floatingLyrics.backgroundOpacity"
         static let fontScale = "floatingLyrics.fontScale"
+    }
+
+    var displayStyle: FloatingLyricsDisplayStyle {
+        didSet { defaults.set(displayStyle.rawValue, forKey: Key.displayStyle) }
     }
 
     var showsPlayerButton: Bool {
@@ -53,6 +87,9 @@ final class FloatingLyricsPreferences {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        displayStyle = FloatingLyricsDisplayStyle(
+            rawValue: defaults.string(forKey: Key.displayStyle) ?? ""
+        ) ?? Self.defaultDisplayStyle
         backgroundOpacity = defaults.object(forKey: Key.backgroundOpacity) as? Double ?? 1
         showsPlayerButton = defaults.object(forKey: Key.showsPlayerButton) as? Bool ?? true
         movesAirPlay = defaults.bool(forKey: Key.movesAirPlay)
@@ -73,6 +110,7 @@ final class FloatingLyricsPreferences {
     }
 
     func reset() {
+        displayStyle = Self.defaultDisplayStyle
         showsPlayerButton = true
         movesAirPlay = false
         showsTranslation = true

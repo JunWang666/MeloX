@@ -15,6 +15,16 @@ struct SongCommentUser: Decodable, Hashable, Identifiable {
         case avatarURLString = "avatarUrl"
     }
 
+    init(
+        id: Int,
+        nickname: String,
+        avatarURLString: String? = nil
+    ) {
+        self.id = id
+        self.nickname = nickname
+        self.avatarURLString = avatarURLString
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decodeIfPresent(Int.self, forKey: .id) ?? 0
@@ -34,6 +44,18 @@ struct SongCommentReply: Decodable, Hashable {
         case beRepliedCommentId
         case user, content
         case richContent
+    }
+
+    init(
+        beRepliedCommentId: Int64? = nil,
+        user: SongCommentUser? = nil,
+        content: String,
+        richContent: String? = nil
+    ) {
+        self.beRepliedCommentId = beRepliedCommentId
+        self.user = user
+        self.content = content
+        self.richContent = richContent
     }
 
     init(from decoder: Decoder) throws {
@@ -63,10 +85,18 @@ struct SongCommentReply: Decodable, Hashable {
 
 struct SongCommentIPLocation: Decodable, Hashable {
     let location: String?
+
+    init(location: String?) {
+        self.location = location
+    }
 }
 
 struct SongCommentFloorSummary: Decodable, Hashable {
     let replyCount: Int
+
+    init(replyCount: Int) {
+        self.replyCount = replyCount
+    }
 
     enum CodingKeys: String, CodingKey {
         case replyCount
@@ -117,6 +147,32 @@ struct SongComment: Decodable, Hashable, Identifiable {
         case replies = "beReplied"
         case ipLocation
         case floorSummary = "showFloorComment"
+    }
+
+    init(
+        id: Int64,
+        user: SongCommentUser,
+        content: String,
+        richContent: String? = nil,
+        time: Double? = nil,
+        timeDescription: String? = nil,
+        likedCount: Int = 0,
+        isLiked: Bool = false,
+        replies: [SongCommentReply] = [],
+        ipLocation: SongCommentIPLocation? = nil,
+        floorSummary: SongCommentFloorSummary? = nil
+    ) {
+        self.id = id
+        self.user = user
+        self.content = content
+        self.richContent = richContent
+        self.time = time
+        self.timeDescription = timeDescription
+        self.likedCount = likedCount
+        self.isLiked = isLiked
+        self.replies = replies
+        self.ipLocation = ipLocation
+        self.floorSummary = floorSummary
     }
 
     init(from decoder: Decoder) throws {

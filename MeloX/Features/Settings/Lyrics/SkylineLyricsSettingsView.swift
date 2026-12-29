@@ -22,6 +22,34 @@ struct SkylineLyricsSettingsView: View {
                 Text(settings.fullScreenLyricsStyle.description)
             }
 
+            Section {
+                Toggle("ui.external_display_lyrics.toggle", isOn: $settings.externalDisplayLyricsEnabled)
+
+                if settings.externalDisplayLyricsEnabled {
+                    HStack(spacing: 8) {
+                        if ExternalDisplayLyricsCoordinator.shared.isCastingLyrics {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 8, height: 8)
+                            Text("ui.external_display_lyrics.status.casting")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Image(systemName: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Text("ui.external_display_lyrics.status.waiting")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("ui.external_display_lyrics.section")
+            } footer: {
+                Text("ui.external_display_lyrics.footer")
+            }
+
             if settings.fullScreenLyricsStyle == .folia {
                 FoliaSettingsFormContent(
                     preferences: settings.foliaLyrics,

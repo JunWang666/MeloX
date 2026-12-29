@@ -12,6 +12,7 @@ struct BatchSnapshotScenario: Identifiable {
     var showsWindowChrome: Bool = false
     var fullScreenLyrics: Bool = false
     var foliaExpanded: Bool = false
+    var foliaInitialTab: FoliaCardTab = .playback
     var isPlaying: Bool = false
     var karaokeEnabled: Bool = false
     var karaokeLevel: Float = 0.35
@@ -24,8 +25,10 @@ struct BatchSnapshotScenario: Identifiable {
         .init(id: "iphone-artwork-playing", group: "iPhone (393×852)", label: "Artwork (Playing)", size: CGSize(width: 393, height: 852), page: .artwork, isPlaying: true),
         .init(id: "iphone-lyrics", group: "iPhone (393×852)", label: "Lyrics", size: CGSize(width: 393, height: 852), page: .lyrics),
         .init(id: "iphone-queue", group: "iPhone (393×852)", label: "Queue", size: CGSize(width: 393, height: 852), page: .queue),
+        .init(id: "iphone-comments", group: "iPhone (393×852)", label: "Comments", size: CGSize(width: 393, height: 852), page: .comments),
         .init(id: "iphone-karaoke", group: "iPhone (393×852)", label: "Karaoke Expanded + Toast", size: CGSize(width: 393, height: 852), page: .lyrics, karaokeEnabled: true, karaokeLevel: 0.35, karaokeProgress: 0.42, karaokeExpanded: true),
         .init(id: "iphone-folia", group: "iPhone (393×852)", label: "Folia Collapsed", size: CGSize(width: 393, height: 852), page: .lyrics, fullScreenLyrics: true),
+        .init(id: "iphone-folia-karaoke", group: "iPhone (393×852)", label: "Folia Expanded · Karaoke Tab", size: CGSize(width: 393, height: 852), page: .lyrics, fullScreenLyrics: true, foliaExpanded: true, foliaInitialTab: .karaoke, karaokeEnabled: true, karaokeLevel: 0.25, karaokeProgress: 0.42),
 
         // iPhone Duo Outer (466×678)
         .init(id: "duo-outer-artwork", group: "iPhone Duo Outer (466×678)", label: "Artwork", size: CGSize(width: 466, height: 678), page: .artwork),
@@ -44,6 +47,7 @@ struct BatchSnapshotScenario: Identifiable {
         .init(id: "ipad-320x420-artwork", group: "iPadOS Window Sizes", label: "320×420 · Artwork", size: CGSize(width: 320, height: 420), page: .artwork, showsWindowChrome: true),
         .init(id: "ipad-320x420-lyrics", group: "iPadOS Window Sizes", label: "320×420 · Lyrics", size: CGSize(width: 320, height: 420), page: .lyrics, showsWindowChrome: true),
         .init(id: "ipad-320x420-queue", group: "iPadOS Window Sizes", label: "320×420 · Queue", size: CGSize(width: 320, height: 420), page: .queue, showsWindowChrome: true),
+        .init(id: "ipad-320x420-comments", group: "iPadOS Window Sizes", label: "320×420 · Comments", size: CGSize(width: 320, height: 420), page: .comments, showsWindowChrome: true),
         .init(id: "ipad-349x514-artwork", group: "iPadOS Window Sizes", label: "349×514 · Artwork", size: CGSize(width: 349, height: 514), page: .artwork, showsWindowChrome: true),
         .init(id: "ipad-349x514-queue", group: "iPadOS Window Sizes", label: "349×514 · Queue", size: CGSize(width: 349, height: 514), page: .queue, showsWindowChrome: true),
         .init(id: "ipad-361x455-queue", group: "iPadOS Window Sizes", label: "361×455 · Queue", size: CGSize(width: 361, height: 455), page: .queue, showsWindowChrome: true),
@@ -57,9 +61,11 @@ struct BatchSnapshotScenario: Identifiable {
         .init(id: "ipad-1194x834-playing", group: "iPadOS Fullscreen (1194×834)", label: "Split · Playing (Full Artwork Shadow)", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true, isPlaying: true),
         .init(id: "ipad-1194x834-lyrics", group: "iPadOS Fullscreen (1194×834)", label: "Split · Lyrics", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true),
         .init(id: "ipad-1194x834-queue", group: "iPadOS Fullscreen (1194×834)", label: "Split · Queue", size: CGSize(width: 1194, height: 834), page: .queue, showsWindowChrome: true),
+        .init(id: "ipad-1194x834-comments", group: "iPadOS Fullscreen (1194×834)", label: "Split · Comments", size: CGSize(width: 1194, height: 834), page: .comments, showsWindowChrome: true),
         .init(id: "ipad-1194x834-karaoke", group: "iPadOS Fullscreen (1194×834)", label: "Split · Karaoke Expanded + Toast", size: CGSize(width: 1194, height: 834), page: .lyrics, showsWindowChrome: true, karaokeEnabled: true, karaokeLevel: 0.35, karaokeProgress: 0.52, karaokeExpanded: true),
         .init(id: "ipad-1194x834-folia", group: "iPadOS Fullscreen (1194×834)", label: "Folia Collapsed", size: CGSize(width: 1194, height: 834), page: .lyrics, fullScreenLyrics: true),
         .init(id: "ipad-1194x834-folia-expanded", group: "iPadOS Fullscreen (1194×834)", label: "Folia Expanded", size: CGSize(width: 1194, height: 834), page: .lyrics, fullScreenLyrics: true, foliaExpanded: true),
+        .init(id: "ipad-1194x834-folia-karaoke", group: "iPadOS Fullscreen (1194×834)", label: "Folia Expanded · Karaoke Tab", size: CGSize(width: 1194, height: 834), page: .lyrics, fullScreenLyrics: true, foliaExpanded: true, foliaInitialTab: .karaoke, karaokeEnabled: true, karaokeLevel: 0.15),
     ]
 }
 
@@ -193,6 +199,7 @@ struct NowPlayingBatchSnapshotHostView: View {
             .environment(\.locale, settings.appLanguage.locale)
             .environment(\.previewKaraokeControlExpanded, scenario.karaokeExpanded)
             .environment(\.previewFoliaPlayerExpanded, scenario.foliaExpanded)
+            .environment(\.previewFoliaInitialTab, scenario.foliaInitialTab)
             .tint(.red)
             .preferredColorScheme(.dark)
 

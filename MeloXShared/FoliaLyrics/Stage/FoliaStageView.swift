@@ -98,7 +98,19 @@ struct FoliaStageView<QueueContent: View>: View {
     var usesSystemVolumeSlider: Bool = false
     var onSwitchFullScreenStyle: (() -> Void)? = nil
     var initialPlayerExpanded: Bool = false
+    var onPlayerExpandedChange: ((Bool) -> Void)? = nil
     var upcomingTrack: FoliaUpcomingTrack? = nil
+    var showsInteractiveHUD: Bool = true
+    var ignoresScenePhasePause: Bool = false
+    var initialActiveTab: FoliaCardTab = .playback
+    var isKaraokeSupported: Bool = false
+    var isKaraokeEnabled: Bool = false
+    var karaokeVocalLevel: Float = KaraokeVocalConfiguration.defaultActiveVocalLevel
+    var karaokeStatus: KaraokeVocalStatus = .idle
+    var onSetKaraokeEnabled: ((Bool) -> Void)? = nil
+    var onSetKaraokeVocalLevel: ((Float) -> Void)? = nil
+    var onCancelKaraokePreparation: (() -> Void)? = nil
+    var onExitKaraokeFromMaxVocal: (() -> Void)? = nil
     let onExit: () -> Void
     @ViewBuilder var queueContent: () -> QueueContent
 
@@ -220,7 +232,9 @@ struct FoliaStageView<QueueContent: View>: View {
     }
 
     private var pausesBackdrop: Bool {
-        scenePhase != .active || effectiveLuminanceReduced || (!isPlaying && accessibilityReduceMotion)
+        (!ignoresScenePhasePause && scenePhase != .active)
+            || effectiveLuminanceReduced
+            || (!isPlaying && accessibilityReduceMotion)
     }
 
     private var visualizerInterval: TimeInterval {
@@ -232,7 +246,9 @@ struct FoliaStageView<QueueContent: View>: View {
     }
 
     private var pausesVisualizer: Bool {
-        scenePhase != .active || effectiveLuminanceReduced || !isPlaying
+        (!ignoresScenePhasePause && scenePhase != .active)
+            || effectiveLuminanceReduced
+            || !isPlaying
     }
 
     var body: some View {
@@ -284,57 +300,68 @@ struct FoliaStageView<QueueContent: View>: View {
             .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28), value: isPlayerExpanded)
             .allowsHitTesting(false)
 
-            // Dedicated static tap layer outside all TimelineViews so taps never drop.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .contentShape(.rect)
-                .onTapGesture {
-                    toggleControls()
-                }
+            if showsInteractiveHUD {
+                // Dedicated static tap layer outside all TimelineViews so taps never drop.
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        toggleControls()
+                    }
 
-            // Static 0 Hz HUD controls layer
-            FoliaHUDControlsView(
-                songID: songID,
-                songTitle: songTitle,
-                artistName: artistName,
-                artworkURL: artworkURL,
-                accentColor: targetPalette.accentColor,
-                isPlaying: isPlaying,
-                isLoading: isLoading,
-                isControlsVisible: controlsVisible,
-                duration: max(duration, document.duration),
-                preferences: preferences,
-                isScrubbing: $isScrubbing,
-                isPlayerExpanded: $isPlayerExpanded,
-                playbackTimeProvider: playbackTimeProvider,
-                onUserActivity: registerHUDActivity,
-                onTogglePlayback: onTogglePlayback,
-                onPrevious: onPrevious,
-                onNext: onNext,
-                onSeek: { seconds in
-                    onSeek(seconds)
-                    seekRevision &+= 1
-                },
-                isFavorite: isFavorite,
-                onToggleFavorite: onToggleFavorite,
-                hasQueueTab: hasQueueTab,
-                isLibraryLoggedIn: isLibraryLoggedIn,
-                isLoadingPlaylists: isLoadingPlaylists,
-                playlists: playlists,
-                onAddToPlaylistID: onAddToPlaylistID,
-                onRefreshPlaylists: onRefreshPlaylists,
-                volume: volume,
-                onSetVolume: onSetVolume,
-                usesSystemVolumeSlider: usesSystemVolumeSlider,
-                onSwitchFullScreenStyle: onSwitchFullScreenStyle,
-                onExit: onExit,
-                queueContent: queueContent
-            )
-            .opacity(controlsVisible ? 1 : 0)
-            .allowsHitTesting(controlsVisible)
-            .accessibilityHidden(!controlsVisible)
-            .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.25), value: controlsVisible)
+                // Static 0 Hz HUD controls layer
+                FoliaHUDControlsView(
+                    songID: songID,
+                    songTitle: songTitle,
+                    artistName: artistName,
+                    artworkURL: artworkURL,
+                    accentColor: targetPalette.accentColor,
+                    isPlaying: isPlaying,
+                    isLoading: isLoading,
+                    isControlsVisible: controlsVisible,
+                    duration: max(duration, document.duration),
+                    preferences: preferences,
+                    isScrubbing: $isScrubbing,
+                    isPlayerExpanded: $isPlayerExpanded,
+                    playbackTimeProvider: playbackTimeProvider,
+                    onUserActivity: registerHUDActivity,
+                    onTogglePlayback: onTogglePlayback,
+                    onPrevious: onPrevious,
+                    onNext: onNext,
+                    onSeek: { seconds in
+                        onSeek(seconds)
+                        seekRevision &+= 1
+                    },
+                    isFavorite: isFavorite,
+                    onToggleFavorite: onToggleFavorite,
+                    hasQueueTab: hasQueueTab,
+                    isLibraryLoggedIn: isLibraryLoggedIn,
+                    isLoadingPlaylists: isLoadingPlaylists,
+                    playlists: playlists,
+                    onAddToPlaylistID: onAddToPlaylistID,
+                    onRefreshPlaylists: onRefreshPlaylists,
+                    volume: volume,
+                    onSetVolume: onSetVolume,
+                    usesSystemVolumeSlider: usesSystemVolumeSlider,
+                    onSwitchFullScreenStyle: onSwitchFullScreenStyle,
+                    initialActiveTab: initialActiveTab,
+                    isKaraokeSupported: isKaraokeSupported,
+                    isKaraokeEnabled: isKaraokeEnabled,
+                    karaokeVocalLevel: karaokeVocalLevel,
+                    karaokeStatus: karaokeStatus,
+                    onSetKaraokeEnabled: onSetKaraokeEnabled,
+                    onSetKaraokeVocalLevel: onSetKaraokeVocalLevel,
+                    onCancelKaraokePreparation: onCancelKaraokePreparation,
+                    onExitKaraokeFromMaxVocal: onExitKaraokeFromMaxVocal,
+                    onExit: onExit,
+                    queueContent: queueContent
+                )
+                .opacity(controlsVisible ? 1 : 0)
+                .allowsHitTesting(controlsVisible)
+                .accessibilityHidden(!controlsVisible)
+                .animation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.25), value: controlsVisible)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -381,6 +408,7 @@ struct FoliaStageView<QueueContent: View>: View {
                     isPlayerExpanded = true
                 }
             }
+            onPlayerExpandedChange?(isPlayerExpanded)
             scheduleHUDAutoHide()
         }
         .onChange(of: songID) {
@@ -417,9 +445,13 @@ struct FoliaStageView<QueueContent: View>: View {
             }
         }
         .onChange(of: isPlayerExpanded) { _, expanded in
+            onPlayerExpandedChange?(expanded)
             if !expanded && controlsVisible {
                 scheduleHUDAutoHide()
             }
+        }
+        .onDisappear {
+            onPlayerExpandedChange?(false)
         }
         .onReceive(
             NotificationCenter.default.publisher(for: Notification.Name.NSProcessInfoPowerStateDidChange)
@@ -455,7 +487,9 @@ struct FoliaStageView<QueueContent: View>: View {
             }
         }
         .background {
-            keyboardShortcutLayer
+            if showsInteractiveHUD {
+                keyboardShortcutLayer
+            }
         }
     }
 
@@ -868,48 +902,7 @@ private struct FoliaVisualizerStageLayer: View {
 
     @ViewBuilder
     private func visualizerContent(input: FoliaVisualizerInput) -> some View {
-        switch preferences.mode {
-        case .luminous:
-            FoliaLuminousVisualizer(input: input)
-        case .fume:
-            FoliaFumeVisualizer(input: input)
-        case .mindscape:
-            FoliaMindscapeVisualizer(input: input)
-        case .partita:
-            FoliaPartitaVisualizer(input: input)
-        case .tilt:
-            FoliaTiltVisualizer(input: input)
-        case .pendolo:
-            FoliaPendoloVisualizer(input: input)
-        case .claddagh:
-            FoliaCladdaghVisualizer(input: input)
-        case .diorama:
-            FoliaDioramaVisualizer(input: input)
-        case .monet:
-            FoliaMonetVisualizer(input: input)
-        case .cappella:
-            FoliaCappellaVisualizer(input: input)
-        case .still:
-            FoliaStillVisualizer(input: input)
-        case .miro:
-            FoliaMiroVisualizer(input: input)
-        case .sonnet:
-            FoliaSonnetVisualizer(input: input)
-        case .tempera:
-            FoliaTemperaVisualizer(input: input)
-        case .lumiere:
-            FoliaLumiereVisualizer(input: input)
-        case .nebbia:
-            FoliaNebbiaVisualizer(input: input)
-        case .metaphor:
-            FoliaMetaphorVisualizer(input: input)
-        case .hanabi:
-            FoliaHanabiVisualizer(input: input)
-        case .tune:
-            FoliaTuneVisualizer(input: input)
-        case .machi:
-            FoliaMachiVisualizer(input: input)
-        }
+        FoliaVisualizerView(mode: preferences.mode, input: input)
     }
 
     @ViewBuilder
@@ -991,6 +984,56 @@ private struct FoliaSubtitleStageLayer: View {
                     .padding(.bottom, 36)
                 }
             }
+        }
+    }
+}
+
+struct FoliaVisualizerView: View {
+    let mode: FoliaMode
+    let input: FoliaVisualizerInput
+
+    var body: some View {
+        switch mode {
+        case .luminous:
+            FoliaLuminousVisualizer(input: input)
+        case .fume:
+            FoliaFumeVisualizer(input: input)
+        case .mindscape:
+            FoliaMindscapeVisualizer(input: input)
+        case .partita:
+            FoliaPartitaVisualizer(input: input)
+        case .tilt:
+            FoliaTiltVisualizer(input: input)
+        case .pendolo:
+            FoliaPendoloVisualizer(input: input)
+        case .claddagh:
+            FoliaCladdaghVisualizer(input: input)
+        case .diorama:
+            FoliaDioramaVisualizer(input: input)
+        case .monet:
+            FoliaMonetVisualizer(input: input)
+        case .cappella:
+            FoliaCappellaVisualizer(input: input)
+        case .still:
+            FoliaStillVisualizer(input: input)
+        case .miro:
+            FoliaMiroVisualizer(input: input)
+        case .sonnet:
+            FoliaSonnetVisualizer(input: input)
+        case .tempera:
+            FoliaTemperaVisualizer(input: input)
+        case .lumiere:
+            FoliaLumiereVisualizer(input: input)
+        case .nebbia:
+            FoliaNebbiaVisualizer(input: input)
+        case .metaphor:
+            FoliaMetaphorVisualizer(input: input)
+        case .hanabi:
+            FoliaHanabiVisualizer(input: input)
+        case .tune:
+            FoliaTuneVisualizer(input: input)
+        case .machi:
+            FoliaMachiVisualizer(input: input)
         }
     }
 }

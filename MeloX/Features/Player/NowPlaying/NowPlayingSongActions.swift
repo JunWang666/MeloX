@@ -96,6 +96,9 @@ struct NowPlayingSongActions: View {
             lyricsSourceMenu
 
             Divider()
+            quickCastingMenuItems
+
+            Divider()
             Button {
                 presentedSheet = .sleepTimer
             } label: {
@@ -272,6 +275,22 @@ struct NowPlayingSongActions: View {
         .tint(.white)
         .menuOrder(.fixed)
         .accessibilityLabel("ui.common.more")
+    }
+
+    private var quickCastingMenuItems: some View {
+        Toggle(
+            isOn: Binding(
+                get: { settings.externalDisplayLyricsEnabled },
+                set: { settings.externalDisplayLyricsEnabled = $0 }
+            )
+        ) {
+            Label(
+                ExternalDisplayLyricsCoordinator.shared.isExternalDisplayConnected
+                    ? "ui.external_display_lyrics.menu_toggle_connected"
+                    : "ui.external_display_lyrics.menu_toggle",
+                systemImage: "airplayvideo"
+            )
+        }
     }
 
     private var lyricsSourceMenu: some View {

@@ -19,6 +19,7 @@ struct FloatingLyricsPresentation: Equatable {
 struct FloatingLyricsContentView: View {
     let presentation: FloatingLyricsPresentation
     let artworkImage: CGImage?
+    var blurredArtworkImage: CGImage? = nil
 
     var body: some View {
         ZStack {
@@ -44,7 +45,14 @@ struct FloatingLyricsContentView: View {
 
     @ViewBuilder
     private var ambientBackground: some View {
-        if let artworkImage {
+        if let blurredArtworkImage {
+            artworkImageView(blurredArtworkImage)
+                .resizable()
+                .scaledToFill()
+                .scaleEffect(1.18)
+                .saturation(1.18)
+                .opacity(0.42)
+        } else if let artworkImage {
             artworkImageView(artworkImage)
                 .resizable()
                 .scaledToFill()

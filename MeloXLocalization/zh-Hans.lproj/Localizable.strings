@@ -444,6 +444,20 @@
 "ui.settings.floating_lyrics.display.footer" = "翻译仍会遵循播放器中的“显示歌词翻译”总开关。";
 "ui.settings.floating_lyrics.usage.description" = "播放歌曲后，在播放器底部轻点画中画按钮即可开启。悬浮窗支持播放、暂停和前后跳转。";
 "ui.settings.floating_lyrics.usage.section" = "使用方式";
+"ui.floating_lyrics.style" = "显示样式";
+"ui.floating_lyrics.style.classic" = "经典悬浮窗";
+"ui.floating_lyrics.style.fullscreen" = "全屏歌词";
+"ui.floating_lyrics.style.footer" = "开启“全屏歌词”后，系统画中画小窗将直接渲染当前选中的 Folia 或天际全屏歌词画面（16:9 舞台）。";
+"ui.floating_lyrics.menu.fullscreen_toggle" = "小窗显示全屏歌词";
+"ui.floating_lyrics.fullscreen_settings_link" = "全屏歌词样式设置";
+"ui.external_display_lyrics.section" = "AirPlay 与外接显示";
+"ui.external_display_lyrics.toggle" = "AirPlay 单独投射全屏歌词";
+"ui.external_display_lyrics.menu_toggle" = "AirPlay 投射全屏歌词";
+"ui.external_display_lyrics.menu_toggle_connected" = "AirPlay 投射全屏歌词（已连接）";
+"ui.external_display_lyrics.footer" = "默认关闭，避免影响 iPadOS 外接显示器正常使用。开启后，在 AirPlay 屏幕镜像或外接镜像显示器上将独立投射全屏歌词，当前设备可继续操作选歌与播放页。";
+"ui.external_display_lyrics.standby" = "正在等待播放歌曲";
+"ui.external_display_lyrics.status.casting" = "正在向外部屏幕投射全屏歌词";
+"ui.external_display_lyrics.status.waiting" = "等待连接外部屏幕或从控制中心开启屏幕镜像";
 
 "ui.settings.player_appearance.background_style" = "背景样式";
 "ui.settings.player_appearance.saturation" = "背景色彩";
@@ -2415,3 +2429,16 @@
 "ui.fullscreen_lyrics.style.folia" = "Folia 舞台";
 "ui.fullscreen_lyrics.style.folia.detail" = "20 种动态视觉排版模式与 7 种实时着色器舞台背景，可在全屏顶部栏与天际歌词一键切换。";
 "ui.fullscreen_lyrics.switch_theme" = "切换全屏主题";
+"ui.karaoke.status.on" = "已开启";
+"ui.karaoke.status.off" = "已关闭";
+"ui.karaoke.preset.instrumental" = "纯伴奏";
+"ui.karaoke.preset.soft" = "轻人声";
+"ui.karaoke.preset.guide" = "均衡";
+"ui.karaoke.preset.light" = "清晰";
+"ui.karaoke.max_vocal_hint" = "拉到 100% 可恢复完整原唱并自动退出 K 歌模式。";
+"ui.comments.tab.popular" = "热门";
+"ui.comments.tab.latest" = "最新";
+"ui.comments.badge.hot" = "热评";
+"ui.comments.view_all_latest" = "查看全部 %ld 条最新评论";
+"ui.comments.replies.count" = "%ld 条回复";
+"ui.comments.empty.subtitle" = "来听听看这首歌的故事吧";

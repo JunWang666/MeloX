@@ -15,6 +15,7 @@ struct FoliaBackdropView: View {
     var isReducedQuality = false
     var monetBackgroundFullOverlay = false
     var nomandEffect: FoliaNomandEffect = .flutedGlass
+    var usesSoftwareRendering = false
 
     private var shaderMaxPixelEdge: CGFloat {
         isReducedQuality ? 240 : 360
@@ -71,12 +72,26 @@ struct FoliaBackdropView: View {
     private func baseLayer(in size: CGSize) -> some View {
         switch style {
         case .latent:
-            latentShaderLayer(in: size)
+            if usesSoftwareRendering {
+                softwareMeshBackdropLayer(in: size, orbIntensity: 0.44)
+            } else {
+                latentShaderLayer(in: size)
+            }
         case .fluidGeometric:
-            fluidShaderLayer(in: size)
+            if usesSoftwareRendering {
+                softwareMeshBackdropLayer(in: size, orbIntensity: 0.56)
+            } else {
+                fluidShaderLayer(in: size)
+            }
         case .softArtwork:
             if let coverImage {
-                softArtworkLayer(image: coverImage, in: size)
+                if usesSoftwareRendering {
+                    softwareSoftArtworkLayer(image: coverImage, in: size)
+                } else {
+                    softArtworkLayer(image: coverImage, in: size)
+                }
+            } else if usesSoftwareRendering {
+                softwareMeshBackdropLayer(in: size, orbIntensity: 0.44)
             } else {
                 latentShaderLayer(in: size)
             }
@@ -85,7 +100,11 @@ struct FoliaBackdropView: View {
         case .monet:
             monetBackdropLayer(in: size)
         case .nomand:
-            nomandBackdropLayer(in: size)
+            if usesSoftwareRendering {
+                softwareMeshBackdropLayer(in: size, orbIntensity: 0.48)
+            } else {
+                nomandBackdropLayer(in: size)
+            }
         case .sora:
             FoliaSoraStarfieldCanvas(
                 palette: palette,
@@ -94,6 +113,84 @@ struct FoliaBackdropView: View {
                 reduceMotion: reduceMotion
             )
         }
+    }
+
+    private func softwareMeshBackdropLayer(in size: CGSize, orbIntensity: Double) -> some View {
+        let colors = palette.meshColors
+        let t = reduceMotion ? 0 : visualTime
+        let beat = reduceMotion ? 0 : audio.beatPulse
+        let power = reduceMotion ? 0 : audio.power
+
+        return Canvas { context, canvasSize in
+            let w = Double(canvasSize.width)
+            let h = Double(canvasSize.height)
+            let maxDim = max(w, h, 1)
+
+            context.fill(
+                Path(CGRect(origin: .zero, size: canvasSize)),
+                with: .color(palette.backgroundColor)
+            )
+
+            let orbCount = min(max(colors.count, 3), 4)
+            for idx in 0..<orbCount {
+                let rgb = idx < colors.count ? colors[idx] : palette.accent
+                let seedPhase = Double(songSeed &+ UInt64(idx) &* 0x9E3779B9)
+                    .truncatingRemainder(dividingBy: 6.283185307179586)
+                let speed = 0.14 + Double(idx % 3) * 0.055
+                let baseX = 0.22 + Double(idx % 3) * 0.28
+                let baseY = idx < 3 ? 0.30 : 0.72
+                let cx = (baseX + sin(t * speed + seedPhase) * 0.16) * w
+                let cy = (baseY + cos(t * speed * 0.85 + seedPhase * 1.3) * 0.14) * h
+                let radius = maxDim * (0.44 + Double(idx % 2) * 0.14 + beat * 0.05 + power * 0.04)
+                let opacity = min(orbIntensity + beat * 0.08 + power * 0.05, 0.72)
+
+                context.fill(
+                    Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            Color(foliaRGB: rgb).opacity(opacity),
+                            Color(foliaRGB: rgb).opacity(opacity * 0.28),
+                            .clear,
+                        ]),
+                        center: CGPoint(x: cx, y: cy),
+                        startRadius: 0,
+                        endRadius: radius
+                    )
+                )
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func softwareSoftArtworkLayer(image: CGImage, in size: CGSize) -> some View {
+        let driftX = reduceMotion ? 0 : sin(visualTime * 0.12) * 10
+        let driftY = reduceMotion ? 0 : cos(visualTime * 0.09) * 8
+        let zoom = 1.22 + (reduceMotion ? 0 : audio.beatPulse * 0.025 + sin(visualTime * 0.15) * 0.015)
+
+        return ZStack {
+            Image(decorative: image, scale: 1.0)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size.width, height: size.height)
+                .scaleEffect(zoom)
+                .offset(x: driftX, y: driftY)
+                .saturation(1.22)
+                .clipped()
+
+            palette.backgroundColor.opacity(0.42)
+
+            RadialGradient(
+                colors: [
+                    palette.accentColor.opacity(0.08 + (reduceMotion ? 0 : audio.beatPulse * 0.04)),
+                    Color.black.opacity(0.28),
+                ],
+                center: .center,
+                startRadius: min(size.width, size.height) * 0.16,
+                endRadius: max(size.width, size.height) * 0.78
+            )
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
     }
 
     private func shaderSurfaceSize(for size: CGSize, maxEdge: CGFloat? = nil) -> CGSize {

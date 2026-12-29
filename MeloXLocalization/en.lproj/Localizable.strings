@@ -444,6 +444,20 @@
 "ui.settings.floating_lyrics.display.footer" = "Translation also follows the main Show Lyrics Translation switch in the player.";
 "ui.settings.floating_lyrics.usage.description" = "After playing a song, tap the Picture-in-Picture button at the bottom of the player. The floating window supports play, pause, previous, and next.";
 "ui.settings.floating_lyrics.usage.section" = "How to Use";
+"ui.floating_lyrics.style" = "Display Style";
+"ui.floating_lyrics.style.classic" = "Classic Strip";
+"ui.floating_lyrics.style.fullscreen" = "Fullscreen Lyrics";
+"ui.floating_lyrics.style.footer" = "When set to Fullscreen Lyrics, the Picture-in-Picture window directly renders your selected Folia or Skyline fullscreen lyrics stage in 16:9.";
+"ui.floating_lyrics.menu.fullscreen_toggle" = "Fullscreen Lyrics in PiP";
+"ui.floating_lyrics.fullscreen_settings_link" = "Fullscreen Lyrics Style";
+"ui.external_display_lyrics.section" = "AirPlay & External Display";
+"ui.external_display_lyrics.toggle" = "Cast Fullscreen Lyrics via AirPlay";
+"ui.external_display_lyrics.menu_toggle" = "AirPlay Fullscreen Lyrics";
+"ui.external_display_lyrics.menu_toggle_connected" = "AirPlay Fullscreen Lyrics (Connected)";
+"ui.external_display_lyrics.footer" = "Off by default to avoid affecting normal iPadOS external display usage. When enabled, AirPlay mirroring or external non-interactive displays show dedicated fullscreen lyrics while this device stays free for browsing and playback controls.";
+"ui.external_display_lyrics.standby" = "Waiting for Music";
+"ui.external_display_lyrics.status.casting" = "Casting fullscreen lyrics to external display";
+"ui.external_display_lyrics.status.waiting" = "Waiting for an external display or Control Center Screen Mirroring";
 
 "ui.settings.player_appearance.background_style" = "Background Style";
 "ui.settings.player_appearance.saturation" = "Background Color";
@@ -2415,3 +2429,16 @@
 "ui.fullscreen_lyrics.style.folia" = "Folia Stage";
 "ui.fullscreen_lyrics.style.folia.detail" = "20 animated visualizer modes and 7 live shader backdrops. Switch with Skyline anytime from the top bar.";
 "ui.fullscreen_lyrics.switch_theme" = "Switch Full-Screen Theme";
+"ui.karaoke.status.on" = "On";
+"ui.karaoke.status.off" = "Off";
+"ui.karaoke.preset.instrumental" = "Mute";
+"ui.karaoke.preset.soft" = "Soft";
+"ui.karaoke.preset.guide" = "Balanced";
+"ui.karaoke.preset.light" = "Clear";
+"ui.karaoke.max_vocal_hint" = "Drag to 100% to restore full vocals and exit Sing mode.";
+"ui.comments.tab.popular" = "Popular";
+"ui.comments.tab.latest" = "Latest";
+"ui.comments.badge.hot" = "Top";
+"ui.comments.view_all_latest" = "View all %ld latest comments";
+"ui.comments.replies.count" = "%ld replies";
+"ui.comments.empty.subtitle" = "Check back later for listener stories.";

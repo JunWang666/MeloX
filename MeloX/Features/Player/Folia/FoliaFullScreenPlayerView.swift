@@ -9,12 +9,14 @@ struct FoliaFullScreenPlayerView: View {
     @Environment(AppSettings.self) private var settings
     #if DEBUG
     @Environment(\.previewFoliaPlayerExpanded) private var previewFoliaPlayerExpanded
+    @Environment(\.previewFoliaInitialTab) private var previewFoliaInitialTab
     #endif
 
     let song: Song
     let lyrics: [LyricLine]
     let errorMessage: String?
     var onSwitchToSkyline: (() -> Void)? = nil
+    var onPlayerExpandedChange: ((Bool) -> Void)? = nil
     let onDismiss: () -> Void
 
     @Namespace private var queueArtworkNamespace
@@ -33,6 +35,14 @@ struct FoliaFullScreenPlayerView: View {
             && ProcessInfo.processInfo.environment["MELOX_UI_FOLIA_EXPANDED"] == "1"
         #else
         return false
+        #endif
+    }
+
+    private var initialTab: FoliaCardTab {
+        #if DEBUG
+        return previewFoliaInitialTab
+        #else
+        return .playback
         #endif
     }
 
@@ -132,7 +142,23 @@ struct FoliaFullScreenPlayerView: View {
             usesSystemVolumeSlider: settings.playerVolumeControlMode == .system,
             onSwitchFullScreenStyle: onSwitchToSkyline,
             initialPlayerExpanded: initiallyExpanded,
+            onPlayerExpandedChange: onPlayerExpandedChange,
             upcomingTrack: upcomingTrack,
+            initialActiveTab: initialTab,
+            isKaraokeSupported: player.isKaraokeAvailableForCurrentSong,
+            isKaraokeEnabled: player.isKaraokeEnabled,
+            karaokeVocalLevel: player.karaokeVocalLevel,
+            karaokeStatus: player.karaokeStatus,
+            onSetKaraokeEnabled: { enabled in
+                if enabled {
+                    player.enableKaraoke()
+                } else {
+                    player.setKaraokeEnabled(false)
+                }
+            },
+            onSetKaraokeVocalLevel: { player.setKaraokeVocalLevel($0) },
+            onCancelKaraokePreparation: { player.cancelKaraokePreparation() },
+            onExitKaraokeFromMaxVocal: { player.exitKaraokeFromMaxVocal() },
             onExit: onDismiss,
             queueContent: {
                 NowPlayingQueuePage(

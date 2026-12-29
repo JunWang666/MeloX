@@ -7,6 +7,7 @@ private struct NowPlayingPreviewHost: View {
     var showsWindowChrome: Bool = true
     var fullScreenLyrics: Bool = false
     var foliaExpanded: Bool = false
+    var foliaInitialTab: FoliaCardTab = .playback
     var karaokeEnabled: Bool = false
     var karaokeLevel: Float = 0.35
     var karaokeStatus: KaraokeVocalStatus = .idle
@@ -20,6 +21,7 @@ private struct NowPlayingPreviewHost: View {
         showsWindowChrome: Bool = true,
         fullScreenLyrics: Bool = false,
         foliaExpanded: Bool = false,
+        foliaInitialTab: FoliaCardTab = .playback,
         karaokeEnabled: Bool = false,
         karaokeLevel: Float = 0.35,
         karaokeStatus: KaraokeVocalStatus = .idle,
@@ -30,6 +32,7 @@ private struct NowPlayingPreviewHost: View {
         self.showsWindowChrome = showsWindowChrome
         self.fullScreenLyrics = fullScreenLyrics
         self.foliaExpanded = foliaExpanded
+        self.foliaInitialTab = foliaInitialTab
         self.karaokeEnabled = karaokeEnabled
         self.karaokeLevel = karaokeLevel
         self.karaokeStatus = karaokeStatus
@@ -68,6 +71,7 @@ private struct NowPlayingPreviewHost: View {
         .environment(\.locale, container.settings.appLanguage.locale)
         .environment(\.previewKaraokeControlExpanded, karaokeExpanded)
         .environment(\.previewFoliaPlayerExpanded, foliaExpanded)
+        .environment(\.previewFoliaInitialTab, foliaInitialTab)
         .tint(.red)
         .preferredColorScheme(.dark)
     }
@@ -83,6 +87,10 @@ private struct NowPlayingPreviewHost: View {
 
 #Preview("iPhone 393×852 · 队列") {
     NowPlayingPreviewHost(size: CGSize(width: 393, height: 852), page: .queue, showsWindowChrome: false)
+}
+
+#Preview("iPhone 393×852 · 评论") {
+    NowPlayingPreviewHost(size: CGSize(width: 393, height: 852), page: .comments, showsWindowChrome: false)
 }
 
 #Preview("iPhone Duo 外屏 466×678 · 封面") {
@@ -109,6 +117,10 @@ private struct NowPlayingPreviewHost: View {
     NowPlayingPreviewHost(size: CGSize(width: 1194, height: 834), page: .lyrics)
 }
 
+#Preview("iPad 全屏 1194×834 · 评论") {
+    NowPlayingPreviewHost(size: CGSize(width: 1194, height: 834), page: .comments)
+}
+
 #Preview("Folia 全屏歌词 · 展开控制器") {
     NowPlayingPreviewHost(
         size: CGSize(width: 466, height: 678),
@@ -116,6 +128,20 @@ private struct NowPlayingPreviewHost: View {
         showsWindowChrome: false,
         fullScreenLyrics: true,
         foliaExpanded: true
+    )
+}
+
+#Preview("Folia 全屏歌词 · K歌 Tab") {
+    NowPlayingPreviewHost(
+        size: CGSize(width: 466, height: 678),
+        page: .lyrics,
+        showsWindowChrome: false,
+        fullScreenLyrics: true,
+        foliaExpanded: true,
+        foliaInitialTab: .karaoke,
+        karaokeEnabled: true,
+        karaokeLevel: 0.25,
+        karaokeStatus: .preparing(progress: 0.42)
     )
 }
 

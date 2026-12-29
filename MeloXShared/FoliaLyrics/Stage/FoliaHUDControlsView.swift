@@ -15,9 +15,10 @@ nonisolated struct FoliaPlaylistOption: Identifiable, Equatable, Sendable {
     let artworkURL: URL?
 }
 
-private enum FoliaCardTab: Hashable {
+enum FoliaCardTab: Hashable {
     case playback
     case queue
+    case karaoke
     case effects
     case playlist
 }
@@ -55,6 +56,15 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
     var onSetVolume: ((Double) -> Void)? = nil
     var usesSystemVolumeSlider: Bool = false
     var onSwitchFullScreenStyle: (() -> Void)? = nil
+    var initialActiveTab: FoliaCardTab = .playback
+    var isKaraokeSupported: Bool = false
+    var isKaraokeEnabled: Bool = false
+    var karaokeVocalLevel: Float = KaraokeVocalConfiguration.defaultActiveVocalLevel
+    var karaokeStatus: KaraokeVocalStatus = .idle
+    var onSetKaraokeEnabled: ((Bool) -> Void)? = nil
+    var onSetKaraokeVocalLevel: ((Float) -> Void)? = nil
+    var onCancelKaraokePreparation: (() -> Void)? = nil
+    var onExitKaraokeFromMaxVocal: (() -> Void)? = nil
     let onExit: () -> Void
     @ViewBuilder let queueContent: () -> QueueContent
 
@@ -63,8 +73,13 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
     @State private var addingPlaylistID: Int?
     @State private var addedPlaylistIDs: Set<Int> = []
     @State private var playlistErrorMessage: String?
+    @State private var karaokeDragLevel: Double?
     @State private var collapsedPillWidth: CGFloat = 176
     @State private var hasMeasuredPillWidth = false
+
+    private var isKaraokeTabAvailable: Bool {
+        isKaraokeSupported && onSetKaraokeEnabled != nil
+    }
 
     private var expandedCardPadding: CGFloat { 18 }
     private var expandedCardCornerRadius: CGFloat { 30 }
@@ -140,7 +155,7 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
             }
             .frame(width: shellWidth, height: shellHeight, alignment: .topTrailing)
             .background {
-                shellShape.fill(Color.black.opacity(isPlayerExpanded ? 0.32 : 0.0))
+                shellShape.fill(Color.black.opacity(isPlayerExpanded ? 0.56 : 0.0))
             }
             .clipShape(shellShape)
             // Single persistent glass surface avoids Core Animation layer recreation during morph.
@@ -177,9 +192,33 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
             }
         }
         .foregroundStyle(.white)
+        .onAppear {
+            if initialActiveTab != .playback {
+                if initialActiveTab == .karaoke {
+                    if isKaraokeTabAvailable {
+                        activeTab = .karaoke
+                    }
+                } else if initialActiveTab == .playlist {
+                    if onAddToPlaylistID != nil {
+                        activeTab = .playlist
+                    }
+                } else if initialActiveTab == .queue {
+                    if hasQueueTab {
+                        activeTab = .queue
+                    }
+                } else {
+                    activeTab = initialActiveTab
+                }
+            }
+        }
         .onChange(of: songID) {
             addedPlaylistIDs = []
             playlistErrorMessage = nil
+        }
+        .onChange(of: isKaraokeTabAvailable) { _, available in
+            if !available && activeTab == .karaoke {
+                activeTab = .playback
+            }
         }
         .onChange(of: onAddToPlaylistID == nil) { _, unavailable in
             if unavailable && activeTab == .playlist {
@@ -285,6 +324,11 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
 
                 if isPlayerExpanded && activeTab == .queue {
                     queueTabContent
+                        .transition(.opacity)
+                }
+
+                if isPlayerExpanded && activeTab == .karaoke && isKaraokeTabAvailable {
+                    karaokeTabContent
                         .transition(.opacity)
                 }
 
@@ -508,6 +552,291 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
 
             queueContent()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - Tab 2.5: Karaoke / Sing
+
+    private var karaokeDisplayedLevel: Double {
+        karaokeDragLevel ?? Double(min(max(karaokeVocalLevel, 0), 1))
+    }
+
+    private var karaokeStatusSubtitle: String {
+        guard isKaraokeEnabled else {
+            return L10n.string("ui.karaoke.status.off")
+        }
+        switch karaokeStatus {
+        case .preparing(let progress):
+            if let progress {
+                return "\(L10n.string("ui.karaoke.preparing")) \(L10n.percent(progress))"
+            }
+            return L10n.string("ui.karaoke.preparing")
+        case .unavailable:
+            return L10n.string("ui.karaoke.unavailable")
+        case .idle, .active:
+            return "\(L10n.string("ui.karaoke.status.on")) · \(L10n.percent(karaokeDisplayedLevel))"
+        }
+    }
+
+    private var karaokeTabContent: some View {
+        let presets: [(level: Double, titleKey: LocalizedStringKey)] = [
+            (0.0, "ui.karaoke.preset.instrumental"),
+            (0.15, "ui.karaoke.preset.soft"),
+            (0.35, "ui.karaoke.preset.guide"),
+            (0.65, "ui.karaoke.preset.light"),
+        ]
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                KaraokeSingGlyph(size: 15)
+                    .foregroundStyle(.white.opacity(0.92))
+
+                Text("ui.karaoke.title")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                if isKaraokeEnabled && !karaokeStatus.isPreparing {
+                    Text("ui.karaoke.status.on")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.black.opacity(0.86))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.90), in: Capsule())
+                }
+
+                Spacer(minLength: 6)
+
+                collapseCircleButton
+            }
+            .frame(height: 36)
+
+            Rectangle()
+                .fill(.white.opacity(0.12))
+                .frame(height: 0.5)
+                .padding(.top, 10)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Primary toggle card
+                    Button {
+                        onUserActivity()
+                        karaokeDragLevel = nil
+                        withAnimation(accessibilityReduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+                            onSetKaraokeEnabled?(!isKaraokeEnabled)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            KaraokeSingGlyph(size: 18)
+                                .foregroundStyle(
+                                    isKaraokeEnabled
+                                        ? Color.black.opacity(0.84)
+                                        : Color.white.opacity(0.90)
+                                )
+                                .frame(width: 36, height: 36)
+                                .background(
+                                    isKaraokeEnabled ? Color.white.opacity(0.92) : Color.white.opacity(0.14),
+                                    in: Circle()
+                                )
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("ui.karaoke.title")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .lineLimit(1)
+                                Text(verbatim: karaokeStatusSubtitle)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.white.opacity(0.62))
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            ZStack(alignment: isKaraokeEnabled ? .trailing : .leading) {
+                                Capsule()
+                                    .fill(isKaraokeEnabled ? Color.white.opacity(0.90) : Color.white.opacity(0.20))
+                                    .frame(width: 38, height: 22)
+
+                                Circle()
+                                    .fill(isKaraokeEnabled ? Color.black.opacity(0.82) : Color.white.opacity(0.92))
+                                    .frame(width: 18, height: 18)
+                                    .padding(2)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(.white.opacity(isKaraokeEnabled ? 0.16 : 0.10))
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(.white.opacity(isKaraokeEnabled ? 0.24 : 0.08), lineWidth: 0.6)
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isToggle)
+
+                    // Conditional status banner
+                    if isKaraokeEnabled {
+                        switch karaokeStatus {
+                        case .preparing(let progress):
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Text("ui.karaoke.preparing")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.90))
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    if let progress {
+                                        Text(verbatim: L10n.percent(min(max(progress, 0), 1)))
+                                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                            .foregroundStyle(.white.opacity(0.76))
+                                    } else {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .tint(.white)
+                                    }
+
+                                    if let onCancelKaraokePreparation {
+                                        Button {
+                                            onUserActivity()
+                                            onCancelKaraokePreparation()
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(.white.opacity(0.86))
+                                                .frame(width: 20, height: 20)
+                                                .background(.white.opacity(0.16), in: Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(L10n.string("ui.common.cancel"))
+                                    }
+                                }
+
+                                if let progress {
+                                    let clamped = min(max(progress, 0), 1)
+                                    GeometryReader { barProxy in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(.white.opacity(0.20))
+                                            Capsule()
+                                                .fill(.white.opacity(0.92))
+                                                .frame(width: max(5, barProxy.size.width * CGFloat(clamped)))
+                                                .animation(.easeOut(duration: 0.18), value: clamped)
+                                        }
+                                    }
+                                    .frame(height: 5)
+                                }
+                            }
+                            .padding(10)
+                            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        case .unavailable:
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.orange)
+                                Text("ui.karaoke.unavailable")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(Color.orange.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        case .idle, .active:
+                            EmptyView()
+                        }
+                    }
+
+                    // Vocal attenuation slider & presets card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("ui.karaoke.vocal_level")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.86))
+                            Spacer(minLength: 6)
+                            Text(verbatim: L10n.percent(karaokeDisplayedLevel))
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(isKaraokeEnabled ? 0.94 : 0.56))
+                        }
+
+                        HStack(spacing: 8) {
+                            Image(systemName: "mic.slash.fill")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.55))
+
+                            FoliaCapsuleSlider(
+                                value: karaokeDisplayedLevel,
+                                range: 0...1,
+                                trackHeight: 7,
+                                expandedTrackHeight: 10,
+                                onChanged: { newValue in
+                                    onUserActivity()
+                                    karaokeDragLevel = newValue
+                                    onSetKaraokeVocalLevel?(Float(newValue))
+                                },
+                                onEditingChanged: { editing in
+                                    if !editing {
+                                        let finalLevel = karaokeDragLevel ?? Double(karaokeVocalLevel)
+                                        karaokeDragLevel = nil
+                                        if finalLevel >= 0.99 {
+                                            onExitKaraokeFromMaxVocal?()
+                                        }
+                                    }
+                                }
+                            )
+                            .accessibilityLabel("ui.karaoke.vocal_level")
+
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.55))
+                        }
+
+                        HStack(spacing: 5) {
+                            ForEach(Array(presets.enumerated()), id: \.offset) { _, preset in
+                                let isSelected = isKaraokeEnabled && abs(Double(karaokeVocalLevel) - preset.level) <= 0.03
+                                Button {
+                                    onUserActivity()
+                                    karaokeDragLevel = nil
+                                    onSetKaraokeVocalLevel?(Float(preset.level))
+                                } label: {
+                                    Text(preset.titleKey)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(isSelected ? Color.black.opacity(0.88) : Color.white.opacity(0.84))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.82)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 28)
+                                        .background(
+                                            isSelected ? Color.white.opacity(0.92) : Color.white.opacity(0.11),
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        )
+                                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .opacity(isKaraokeEnabled ? 1.0 : 0.72)
+
+                    Text("ui.karaoke.max_vocal_hint")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.46))
+                        .padding(.horizontal, 2)
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 14)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxHeight: .infinity)
+            .mask(scrollEdgeFadeMask)
         }
     }
 
@@ -1180,12 +1509,22 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
     // MARK: - Bottom Segmented Tab Bar + Standalone Exit Button
 
     private var bottomTabAndExitBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 3) {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 tabButton(tab: .playback, systemImage: "play.fill", label: L10n.string("ui.folia.title"))
 
                 if hasQueueTab {
                     tabButton(tab: .queue, systemImage: "list.bullet", label: L10n.string("ui.player.queue"))
+                }
+
+                if isKaraokeTabAvailable {
+                    tabButton(
+                        tab: .karaoke,
+                        label: L10n.string("ui.karaoke.title"),
+                        showsActiveDot: isKaraokeEnabled && activeTab != .karaoke
+                    ) {
+                        KaraokeSingGlyph(size: 14)
+                    }
                 }
 
                 tabButton(tab: .effects, systemImage: "sparkles", label: L10n.string("ui.fullscreen_lyrics.switch_theme"))
@@ -1218,6 +1557,18 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
         systemImage: String,
         label: String
     ) -> some View {
+        tabButton(tab: tab, label: label) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .semibold))
+        }
+    }
+
+    private func tabButton<Icon: View>(
+        tab: FoliaCardTab,
+        label: String,
+        showsActiveDot: Bool = false,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
         let isSelected = activeTab == tab
 
         return Button {
@@ -1233,9 +1584,16 @@ struct FoliaHUDControlsView<QueueContent: View>: View {
                         .matchedGeometryEffect(id: "foliaActiveTab", in: tabHighlightNamespace)
                 }
 
-                Image(systemName: systemImage)
-                    .font(.system(size: 14, weight: .semibold))
+                icon()
                     .foregroundStyle(isSelected ? Color.black.opacity(0.86) : Color.white.opacity(0.76))
+                    .overlay(alignment: .topTrailing) {
+                        if showsActiveDot {
+                            Circle()
+                                .fill(Color.pink.opacity(0.96))
+                                .frame(width: 5, height: 5)
+                                .offset(x: 5, y: -3)
+                        }
+                    }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 34)

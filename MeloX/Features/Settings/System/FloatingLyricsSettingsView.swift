@@ -23,37 +23,60 @@ struct FloatingLyricsSettingsView: View {
             }
 
             Section {
-                Toggle(
-                    "ui.settings.floating_lyrics.show_translation",
-                    isOn: $preferences.showsTranslation
-                )
-                Toggle(
-                    "ui.settings.floating_lyrics.show_next",
-                    isOn: $preferences.showsNextLine
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("ui.settings.floating_lyrics.opacity", value: L10n.percent(preferences.backgroundOpacity))
-                    Slider(value: $preferences.backgroundOpacity, in: 0...1, step: 0.05)
-                        .accessibilityLabel("ui.settings.floating_lyrics.opacity")
+                Picker("ui.floating_lyrics.style", selection: $preferences.displayStyle) {
+                    ForEach(FloatingLyricsDisplayStyle.allCases) { style in
+                        Label(style.title, systemImage: style.systemImage)
+                            .tag(style)
+                    }
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent(
-                        L10n.string("ui.settings.floating_lyrics.text_size"),
-                        value: L10n.percent(preferences.fontScale)
-                    )
-                    Slider(
-                        value: $preferences.fontScale,
-                        in: FloatingLyricsPreferences.fontScaleRange,
-                        step: 0.05
-                    )
-                    .accessibilityLabel("ui.settings.floating_lyrics.text_size.accessibility")
-                }
-            } header: {
-                Text("ui.common.display")
             } footer: {
-                Text("ui.settings.floating_lyrics.display.footer")
+                Text("ui.floating_lyrics.style.footer")
+            }
+
+            if preferences.displayStyle == .fullScreenLyrics {
+                Section {
+                    NavigationLink {
+                        SkylineLyricsSettingsView()
+                    } label: {
+                        Label("ui.floating_lyrics.fullscreen_settings_link", systemImage: "sparkles.rectangle.stack")
+                    }
+                } footer: {
+                    Text("ui.floating_lyrics.style.footer")
+                }
+            } else {
+                Section {
+                    Toggle(
+                        "ui.settings.floating_lyrics.show_translation",
+                        isOn: $preferences.showsTranslation
+                    )
+                    Toggle(
+                        "ui.settings.floating_lyrics.show_next",
+                        isOn: $preferences.showsNextLine
+                    )
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("ui.settings.floating_lyrics.opacity", value: L10n.percent(preferences.backgroundOpacity))
+                        Slider(value: $preferences.backgroundOpacity, in: 0...1, step: 0.05)
+                            .accessibilityLabel("ui.settings.floating_lyrics.opacity")
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent(
+                            L10n.string("ui.settings.floating_lyrics.text_size"),
+                            value: L10n.percent(preferences.fontScale)
+                        )
+                        Slider(
+                            value: $preferences.fontScale,
+                            in: FloatingLyricsPreferences.fontScaleRange,
+                            step: 0.05
+                        )
+                        .accessibilityLabel("ui.settings.floating_lyrics.text_size.accessibility")
+                    }
+                } header: {
+                    Text("ui.common.display")
+                } footer: {
+                    Text("ui.settings.floating_lyrics.display.footer")
+                }
             }
 
             if preferences.showsPlayerButton {

@@ -36,6 +36,16 @@ struct NowPlayingTabletPanels: View {
                 lyricsPage
                     .transition(.opacity)
             }
+
+            if !song.isPodcastProgram && song.id > 0 {
+                NowPlayingCommentsPage(
+                    song: song,
+                    isActive: activePage == .comments
+                )
+                .opacity(activePage == .comments ? 1 : 0)
+                .allowsHitTesting(activePage == .comments)
+                .accessibilityHidden(activePage != .comments)
+            }
         }
         .clipped()
         .animation(

@@ -2,14 +2,48 @@ import SwiftUI
 
 struct FloatingLyricsButton: View {
     @Environment(PlayerStore.self) private var player
+    @Environment(AppSettings.self) private var settings
     @Environment(FloatingLyricsController.self) private var floatingLyrics
 
     var usesGlassSurface = false
     var diameter: CGFloat = 44
 
     var body: some View {
-        Button {
-            floatingLyrics.toggle()
+        @Bindable var preferences = settings.floatingLyrics
+
+        Menu {
+            if floatingLyrics.isActive {
+                Button(role: .destructive) {
+                    floatingLyrics.stop()
+                } label: {
+                    Label("ui.floating_lyrics.close", systemImage: "pip.exit")
+                }
+
+                Divider()
+
+                Picker(
+                    "ui.floating_lyrics.style",
+                    selection: Binding(
+                        get: { preferences.displayStyle },
+                        set: { floatingLyrics.start(with: $0) }
+                    )
+                ) {
+                    ForEach(FloatingLyricsDisplayStyle.allCases) { style in
+                        Label(style.title, systemImage: style.systemImage)
+                            .tag(style)
+                    }
+                }
+            } else {
+                Section("ui.floating_lyrics.title") {
+                    ForEach(FloatingLyricsDisplayStyle.allCases) { style in
+                        Button {
+                            floatingLyrics.start(with: style)
+                        } label: {
+                            Label(style.title, systemImage: style.systemImage)
+                        }
+                    }
+                }
+            }
         } label: {
             Image(
                 systemName: floatingLyrics.isActive
@@ -43,6 +77,7 @@ struct FloatingLyricsButton: View {
         }
         .buttonStyle(.plain)
         .modifier(FloatingLyricsGlassModifier(isEnabled: usesGlassSurface, isActive: floatingLyrics.isActive))
+        .menuOrder(.fixed)
         .disabled(
             player.currentSong == nil
                 || (!floatingLyrics.isActive && !floatingLyrics.isPossible)

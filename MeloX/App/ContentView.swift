@@ -116,8 +116,11 @@ struct ContentView: View {
                 onDismiss: finishPendingSongNavigation
             ) { destination in
                 switch destination {
-                case .nowPlaying(let initialPage):
-                    NowPlayingView(initialPage: initialPage)
+                case .nowPlaying(let initialPage, let initialFullScreenLyrics):
+                    NowPlayingView(
+                        initialPage: initialPage,
+                        initialFullScreenLyrics: initialFullScreenLyrics
+                    )
                         .environment(
                             \.openMusicRoute,
                             OpenMusicRouteAction(action: openMusicRoute)
@@ -199,16 +202,13 @@ struct ContentView: View {
                 await library.refresh()
             }
             .background(alignment: .topLeading) {
+                let pipSourceSize = floatingLyrics.preferredSourceSize
                 FloatingLyricsPictureInPictureSource(
                     controller: floatingLyrics
                 )
                 .frame(
-                    width:
-                        FloatingLyricsPictureInPictureSource
-                            .sourceSize.width,
-                    height:
-                        FloatingLyricsPictureInPictureSource
-                            .sourceSize.height
+                    width: pipSourceSize.width,
+                    height: pipSourceSize.height
                 )
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -247,7 +247,9 @@ struct ContentView: View {
                     return
                 }
 
-                presentPlayer(page: .lyrics)
+                let openFullScreen = settings.floatingLyrics.displayStyle == .fullScreenLyrics
+                    && player.currentSong?.isPodcastProgram != true
+                presentPlayer(page: .lyrics, initialFullScreenLyrics: openFullScreen)
                 Task { @MainActor in
                     await Task.yield()
                     floatingLyrics.completeRestoration(success: true)
@@ -428,7 +430,7 @@ struct ContentView: View {
             TabletMiniPlayerView(
                 artworkTransitionID: playerTransitionID,
                 artworkTransitionNamespace: playerTransitionNamespace,
-                onExpand: presentPlayer
+                onExpand: { presentPlayer(page: $0) }
             )
         } else {
             MiniPlayerView(
@@ -552,11 +554,14 @@ struct ContentView: View {
         }
     }
 
-    private func presentPlayer(page: NowPlayingPage? = nil) {
+    private func presentPlayer(page: NowPlayingPage? = nil, initialFullScreenLyrics: Bool = false) {
         if let page, settings.rememberNowPlayingPage {
             settings.rememberedNowPlayingPage = page.rawValue
         }
-        playerPresentation = .nowPlaying(initialPage: page ?? initialNowPlayingPage)
+        playerPresentation = .nowPlaying(
+            initialPage: page ?? initialNowPlayingPage,
+            initialFullScreenLyrics: initialFullScreenLyrics
+        )
     }
 
     @ViewBuilder

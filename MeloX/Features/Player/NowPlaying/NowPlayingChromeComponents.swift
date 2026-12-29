@@ -80,15 +80,23 @@ struct NowPlayingTabBar: View {
     let style: Style
     @Binding var page: NowPlayingPage
     let isPodcastProgram: Bool
+    var showsCommentsTab: Bool = true
+    var segmentWidthOverride: CGFloat? = nil
 
     @Namespace private var tabNamespace
 
     private var tabs: [NowPlayingPage] {
         switch style {
         case .compact:
-            isPodcastProgram ? [.artwork, .queue] : [.artwork, .lyrics, .queue]
+            if isPodcastProgram {
+                return [.artwork, .queue]
+            }
+            return showsCommentsTab ? [.artwork, .lyrics, .queue, .comments] : [.artwork, .lyrics, .queue]
         case .splitPanel:
-            isPodcastProgram ? [.queue] : [.lyrics, .queue]
+            if isPodcastProgram {
+                return [.queue]
+            }
+            return showsCommentsTab ? [.lyrics, .queue, .comments] : [.lyrics, .queue]
         }
     }
 
@@ -136,11 +144,24 @@ struct NowPlayingTabBar: View {
     private func tabLabel(for destination: NowPlayingPage, isSelected: Bool) -> some View {
         let foreground = isSelected ? Color.black.opacity(0.86) : Color.white.opacity(0.76)
         let itemHeight = style.itemHeight
-        let segmentWidth: CGFloat = itemHeight >= 40 ? 42 : 36
+        let segmentWidth: CGFloat = {
+            if let segmentWidthOverride {
+                return segmentWidthOverride
+            }
+            if tabs.count >= 4 {
+                if itemHeight >= 40 { return 38 }
+                if itemHeight >= 36 { return 32 }
+                return 28
+            }
+            return itemHeight >= 40 ? 42 : 36
+        }()
         let segmentHeight = max(28, itemHeight - 6)
+        let iconSize: CGFloat = destination == .comments
+            ? (itemHeight >= 40 ? 14 : 13)
+            : (itemHeight >= 40 ? 15 : 14)
 
         Image(systemName: symbolName(for: destination, isSelected: isSelected))
-            .font(.system(size: itemHeight >= 40 ? 15 : 14, weight: .semibold))
+            .font(.system(size: iconSize, weight: .semibold))
             .foregroundStyle(foreground)
             .frame(width: segmentWidth, height: segmentHeight)
     }
@@ -153,6 +174,8 @@ struct NowPlayingTabBar: View {
             isSelected ? "quote.bubble.fill" : "quote.bubble"
         case .queue:
             "list.bullet"
+        case .comments:
+            isSelected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
         }
     }
 
@@ -164,6 +187,8 @@ struct NowPlayingTabBar: View {
             "ui.settings.lyrics.title"
         case .queue:
             "ui.player.queue"
+        case .comments:
+            "ui.comments.title"
         }
     }
 
@@ -191,7 +216,9 @@ struct NowPlayingUtilityButtons: View {
     let onExpandLyrics: () -> Void
 
     private var spacing: CGFloat {
-        diameter >= 40 ? 8 : 6
+        if diameter >= 40 { return 8 }
+        if diameter >= 36 { return 6 }
+        return 4
     }
 
     var body: some View {

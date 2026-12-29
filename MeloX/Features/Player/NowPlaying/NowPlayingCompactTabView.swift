@@ -22,12 +22,33 @@ struct NowPlayingCompactTabView: View {
         lyrics.contains(where: \.hasRomanization)
     }
 
+    private var showsCommentsTab: Bool {
+        !song.isPodcastProgram && song.id > 0
+    }
+
+    private var showsLanguageButton: Bool {
+        page == .lyrics && (hasTranslations || hasRomanizations)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let cornerAvoidance = NowPlayingCornerAvoidance(proxy: proxy)
             let isNarrow = proxy.size.width < 390
             let horizontalPadding: CGFloat = isNarrow ? 12 : 16
-            let buttonDiameter: CGFloat = isNarrow ? 38 : 42
+            let buttonDiameter: CGFloat = {
+                if proxy.size.width < 360 {
+                    return showsLanguageButton ? 34 : 36
+                }
+                if proxy.size.width < 410 {
+                    return showsLanguageButton ? 38 : 40
+                }
+                return 42
+            }()
+            let barSpacing: CGFloat = {
+                if proxy.size.width < 360 { return 6 }
+                if proxy.size.width < 410 { return 8 }
+                return 12
+            }()
 
             VStack(spacing: 0) {
                 NowPlayingTopChromeBar(
@@ -102,6 +123,19 @@ struct NowPlayingCompactTabView: View {
                             .opacity(page == .queue ? 1 : 0)
                             .allowsHitTesting(page == .queue)
                             .accessibilityHidden(page != .queue)
+
+                        if showsCommentsTab {
+                            NowPlayingCommentsPage(
+                                song: song,
+                                isActive: page == .comments
+                            )
+                            .padding(.horizontal, horizontalPadding)
+                            .frame(width: contentWidth, height: contentHeight)
+                            .clipped()
+                            .opacity(page == .comments ? 1 : 0)
+                            .allowsHitTesting(page == .comments)
+                            .accessibilityHidden(page != .comments)
+                        }
                     }
                     .frame(width: contentWidth, height: contentHeight)
                     .animation(
@@ -111,11 +145,12 @@ struct NowPlayingCompactTabView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                HStack(spacing: isNarrow ? 8 : 12) {
+                HStack(spacing: barSpacing) {
                     NowPlayingTabBar(
                         style: .compact(itemHeight: buttonDiameter),
                         page: $page,
-                        isPodcastProgram: song.isPodcastProgram
+                        isPodcastProgram: song.isPodcastProgram,
+                        showsCommentsTab: showsCommentsTab
                     )
 
                     Spacer(minLength: 4)

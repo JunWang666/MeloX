@@ -183,6 +183,7 @@ final class AppSettings {
         static let shrinksPausedArtwork = "shrinksPausedArtwork"
         static let lyricsStyle = "lyricsStyle"
         static let fullScreenLyricsStyle = "fullScreenLyricsStyle"
+        static let externalDisplayLyricsEnabled = "externalDisplayLyricsEnabled"
         static let appleMusicLyricsInterfaceAutoHideDelay =
             "appleMusicLyricsInterfaceAutoHideDelay"
         static let appleMusicLyricsScrollHideThreshold =
@@ -683,6 +684,7 @@ final class AppSettings {
     }
 
     static let defaultFullScreenLyricsStyle: FullScreenLyricsStyle = .folia
+    static let defaultExternalDisplayLyricsEnabled = false
 
     var lyricsStyle: LyricsStyle {
         didSet { defaults.set(lyricsStyle.rawValue, forKey: Key.lyricsStyle) }
@@ -690,6 +692,10 @@ final class AppSettings {
 
     var fullScreenLyricsStyle: FullScreenLyricsStyle {
         didSet { defaults.set(fullScreenLyricsStyle.rawValue, forKey: Key.fullScreenLyricsStyle) }
+    }
+
+    var externalDisplayLyricsEnabled: Bool {
+        didSet { defaults.set(externalDisplayLyricsEnabled, forKey: Key.externalDisplayLyricsEnabled) }
     }
 
     var appleMusicLyricsInterfaceAutoHideDelay: Double {
@@ -1402,6 +1408,9 @@ final class AppSettings {
         fullScreenLyricsStyle = FullScreenLyricsStyle(
             rawValue: defaults.string(forKey: Key.fullScreenLyricsStyle) ?? ""
         ) ?? Self.defaultFullScreenLyricsStyle
+        externalDisplayLyricsEnabled = defaults.object(
+            forKey: Key.externalDisplayLyricsEnabled
+        ) as? Bool ?? Self.defaultExternalDisplayLyricsEnabled
         let storedAppleMusicInterfaceAutoHideDelay = defaults.object(
             forKey: Key.appleMusicLyricsInterfaceAutoHideDelay
         ) as? Double ?? Self.defaultAppleMusicLyricsInterfaceAutoHideDelay
@@ -1876,6 +1885,7 @@ final class AppSettings {
         usesMelismaRenderer = true
         lyricsStyle = .appleMusic
         fullScreenLyricsStyle = Self.defaultFullScreenLyricsStyle
+        externalDisplayLyricsEnabled = Self.defaultExternalDisplayLyricsEnabled
         lyricsInterlude.reset()
         appleMusicLyricsInterfaceAutoHideDelay =
             Self.defaultAppleMusicLyricsInterfaceAutoHideDelay

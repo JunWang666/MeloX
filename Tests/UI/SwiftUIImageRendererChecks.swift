@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreVideo
 import Foundation
 import ImageIO
 import SwiftUI
@@ -890,6 +891,56 @@ struct SwiftUIImageRendererChecks {
         entries.append(render(ZStack { palette.backgroundColor; FoliaPartitaVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-partita.png", group: "间奏防空白回归（6 种单句模式）", title: "Partita（间奏保持可见）", outDir: outDir, minVariance: 4.0))
         entries.append(render(ZStack { palette.backgroundColor; FoliaSonnetVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-sonnet.png", group: "间奏防空白回归（6 种单句模式）", title: "Sonnet（间奏保持可见）", outDir: outDir, minVariance: 4.0))
         entries.append(render(ZStack { palette.backgroundColor; FoliaTemperaVisualizer(input: input) }, size: visualizerSize, scale: 1.5, filename: "folia-interlude-tempera.png", group: "间奏防空白回归（6 种单句模式）", title: "Tempera（间奏保持可见）", outDir: outDir, minVariance: 4.0))
+
+        // 6. Direct CVPixelBuffer orientation & 640x360 Folia render perf check
+        let testW = 64, testH = 64
+        var orientPB: CVPixelBuffer?
+        let pbAttrs: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+        ]
+        precondition(CVPixelBufferCreate(kCFAllocatorDefault, testW, testH, kCVPixelFormatType_32BGRA, pbAttrs as CFDictionary, &orientPB) == kCVReturnSuccess && orientPB != nil)
+        let pb = orientPB!
+        let orientView = VStack(spacing: 0) {
+            Color(red: 1, green: 0, blue: 0).frame(height: 32)
+            Color(red: 0, green: 0, blue: 1).frame(height: 32)
+        }.frame(width: CGFloat(testW), height: CGFloat(testH))
+        let orientRenderer = ImageRenderer(content: orientView)
+        orientRenderer.isOpaque = true
+        orientRenderer.scale = 1
+        orientRenderer.proposedSize = ProposedViewSize(width: CGFloat(testW), height: CGFloat(testH))
+        CVPixelBufferLockBaseAddress(pb, [])
+        let bmpInfo = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
+        let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: testW, height: testH, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bmpInfo.rawValue)!
+        orientRenderer.render { _, draw in draw(ctx) }
+        let bpr = CVPixelBufferGetBytesPerRow(pb)
+        let ptr = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+        // 32BGRA byteOrder32Little: byte0=B, byte1=G, byte2=R, byte3=A; row 0 in memory is TOP row
+        let topR = ptr[4 * 32 + 2]
+        let topB = ptr[4 * 32 + 0]
+        let botR = ptr[bpr * 60 + 4 * 32 + 2]
+        let botB = ptr[bpr * 60 + 4 * 32 + 0]
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        print("CVPixelBuffer orientation probe: top(R=\(topR),B=\(topB)) bot(R=\(botR),B=\(botB))")
+        precondition(topR > 240 && topB < 15 && botR < 15 && botB > 240, "CVPixelBuffer orientation mismatch: top(R=\(topR),B=\(topB)) bot(R=\(botR),B=\(botB))")
+
+        let perfSize = CGSize(width: 640, height: 360)
+        var perfPB: CVPixelBuffer?
+        precondition(CVPixelBufferCreate(kCFAllocatorDefault, 640, 360, kCVPixelFormatType_32BGRA, pbAttrs as CFDictionary, &perfPB) == kCVReturnSuccess && perfPB != nil)
+        let perfRenderer = ImageRenderer(content: ZStack { palette.backgroundColor; FoliaLuminousVisualizer(input: input) }.frame(width: 640, height: 360))
+        perfRenderer.isOpaque = true
+        perfRenderer.scale = 1
+        perfRenderer.proposedSize = ProposedViewSize(perfSize)
+        var totalMs = 0.0
+        for _ in 0..<10 {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            CVPixelBufferLockBaseAddress(perfPB!, [])
+            let pctx = CGContext(data: CVPixelBufferGetBaseAddress(perfPB!), width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(perfPB!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bmpInfo.rawValue)!
+            perfRenderer.render { _, draw in draw(pctx) }
+            CVPixelBufferUnlockBaseAddress(perfPB!, [])
+            totalMs += (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+        }
+        print(String(format: "Direct CVPixelBuffer 640x360 Luminous avg frame: %.2f ms (%.1f FPS max)", totalMs / 10.0, 1000.0 / (totalMs / 10.0)))
 
         writeGallery(entries: entries, outDir: outDir)
         print("SwiftUIImageRendererChecks PASSED (\(entries.count) images) -> \(outDir.appendingPathComponent("index.html").path)")

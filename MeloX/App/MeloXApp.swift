@@ -71,6 +71,12 @@ struct MeloXApp: App {
             settings: settings,
             lyricsStore: lyrics
         )
+        ExternalDisplayLyricsCoordinator.shared.configure(
+            settings: settings,
+            player: player,
+            lyricsStore: lyrics,
+            library: library
+        )
         _settings = State(initialValue: settings)
         _api = State(initialValue: api)
         _library = State(initialValue: library)
@@ -128,6 +134,16 @@ struct MeloXApp: App {
                             .refreshAuthorizationStatus()
                     }
                 }
+                .onChange(of: settings.externalDisplayLyricsEnabled) {
+                    ExternalDisplayLyricsCoordinator.shared.synchronizeWindow()
+                }
+                .externalDisplayLyricsAccessory(
+                    settings: settings,
+                    player: player,
+                    lyrics: lyrics,
+                    library: library,
+                    effectiveLyricsRefreshRate: effectiveLyricsRefreshRate
+                )
         }
     }
 
